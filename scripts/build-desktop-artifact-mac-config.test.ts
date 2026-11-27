@@ -283,6 +283,12 @@ describe("createDesktopPlatformBuildConfig", () => {
       { from: "apps/desktop/resources/cloudflared", to: "cloudflared" },
       { from: "LICENSE", to: "LICENSE" },
       { from: "apps/desktop/resources/cua-driver", to: "cua-driver" },
+      { from: "rust/index.js", to: "native/iishko-performance/index.js" },
+      { from: "rust/package.json", to: "native/iishko-performance/package.json" },
+      {
+        from: "rust/iishko-performance.node",
+        to: "native/iishko-performance/iishko-performance.node",
+      },
     ]);
     assert.ok(linux.files?.includes("!apps/desktop/resources/cua-driver/**"));
     assert.ok(linux.files?.includes("!apps/desktop/prod-resources/cua-driver/**"));

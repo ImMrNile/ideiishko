@@ -20,7 +20,7 @@ describe("settings sections", () => {
     expect(isSettingsSectionAvailable("integrations", () => false)).toBe(true);
   });
 
-  it("lists Connectors without a Beta badge and allows them on Stable", () => {
+  it("lists restored sections with unique ids", () => {
     expect(
       isSettingsSectionAvailable("connectors", (feature) =>
         isBetaFeatureEnabled(feature, "production"),
@@ -28,13 +28,14 @@ describe("settings sections", () => {
     ).toBe(true);
     const ids = SETTINGS_NAV_ITEMS.map((item) => item.id);
     expect(new Set(ids).size).toBe(ids.length);
-    // Remote devices belong to the upstream cloud, which this build does not ship.
-    expect(ids.toSorted()).toEqual(
-      SETTINGS_SECTION_IDS.filter((id) => id !== "connections").toSorted(),
-    );
-    expect(isSettingsSectionAvailable("connections")).toBe(false);
+    expect(ids.toSorted()).toEqual(SETTINGS_SECTION_IDS.toSorted());
+    expect(isSettingsSectionAvailable("connections")).toBe(true);
     expect(normalizeSettingsSection("connectors")).toBe("connectors");
     expect(SETTINGS_NAV_ITEMS.find((item) => item.id === "connectors")?.badge).toBeUndefined();
+  });
+
+  it("settings includes previously existing connections section", () => {
+    expect(isSettingsSectionAvailable("connections")).toBe(true);
   });
 
   it("falls back to General for unknown sections", () => {

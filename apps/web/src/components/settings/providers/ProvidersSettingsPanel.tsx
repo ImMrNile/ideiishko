@@ -1,7 +1,8 @@
 // FILE: ProvidersSettingsPanel.tsx
 // Purpose: Settings → Providers. The drag-sortable Agents list with enablement, picker
 //          visibility, provider-wide CLI options, and updates; process priority; and
-//          provider update checks. Accounts live on the Accounts page.
+//          provider update checks. Custom OpenAI-compatible endpoints can be added directly.
+//          Other provider accounts live on the Accounts page.
 // Layer: Settings panel
 // Exports: ProvidersSettingsPanel, ProvidersSettingsPanelProps
 
@@ -34,7 +35,7 @@ import { useProviderStatusesForLocalConfig } from "~/hooks/useProviderStatusesFo
 import { useRefreshProviderStatusesNow } from "~/hooks/useProviderStatusRefresh";
 import { useTranslation } from "~/i18n";
 import { pluralize } from "~/i18n/pluralize";
-import { Loader2Icon } from "~/lib/icons";
+import { Loader2Icon, PlusIcon } from "~/lib/icons";
 import { findUsableProviderStatus, providerStatusInstanceKey } from "~/lib/providerAvailability";
 import { providerSetupStatusLabel } from "~/lib/providerSetupStatus";
 import {
@@ -72,7 +73,16 @@ import {
   SettingsSection,
   SettingsSectionShell,
 } from "../SettingsPanelPrimitives";
+import {
+  AddProviderAccountDialog,
+  type AddProviderAccountInput,
+} from "../accounts/AddProviderAccountDialog";
+import {
+  createProviderAccountInstance,
+  providerAccountIdentityFields,
+} from "../accounts/providerAccountCreation";
 import { ProviderAgentRow } from "./ProviderAgentRow";
+import { ProviderModelManager } from "./ProviderModelManager";
 import { ProviderSetupGuideButton } from "./ProviderDocsLinks";
 import {
   createClosedProviderInstallDisclosureState,
@@ -140,6 +150,7 @@ export function ProvidersSettingsPanel({
   const providerEnablementMutationInFlightRef = useRef(false);
   const [providerEnablementMutationPending, setProviderEnablementMutationPending] = useState(false);
   const [disabledProvidersOpen, setDisabledProvidersOpen] = useState(false);
+  const [customProviderDialogOpen, setCustomProviderDialogOpen] = useState(false);
   const hiddenProviderSet = useMemo(
     () => new Set<ProviderKind>(settings.hiddenProviders),
     [settings.hiddenProviders],
@@ -187,6 +198,22 @@ export function ProvidersSettingsPanel({
     [localProviderStatuses],
   );
   const configuredInstances = getProviderInstanceOptions(settings);
+  const addCustomProvider = (input: AddProviderAccountInput) => {
+    updateSettings({
+      providerInstances: {
+        ...settings.providerInstances,
+        [input.instanceId]: createProviderAccountInstance(input, settings),
+      },
+    });
+    toastManager.add({
+      type: "success",
+      title: t("settings:accountAdded"),
+      description: t("settings:accountWasAdded", {
+        value0: t("settings:openAiCompatibleProvider"),
+        value1: input.displayName || input.instanceId,
+      }),
+    });
+  };
   const providerSetupStatusByProvider = new Map(
     enabledProviderOptions.map(
       ({ provider }) =>
@@ -404,12 +431,28 @@ export function ProvidersSettingsPanel({
 
   return (
     <div className="space-y-6">
+      <SettingsSection title="settings:discoveredModels">
+        <ProviderModelManager
+          settings={settings}
+          defaults={defaults}
+          updateSettings={updateSettings}
+        />
+      </SettingsSection>
       <div id={SETTINGS_TARGETS.providerInstalls}>
         <SettingsSectionShell
           id="setting-providers"
           title="settings:providers_agentsList"
           action={
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setCustomProviderDialogOpen(true)}
+              >
+                <PlusIcon aria-hidden />
+                {t("settings:addOpenAiCompatibleProvider")}
+              </Button>
               {agentsListDirty && !providerEnablementMutationPending ? (
                 <SettingResetButton
                   label={t("settings:providers_agentsResetLabel")}
@@ -623,6 +666,18 @@ export function ProvidersSettingsPanel({
           </SettingsRow>
         </SettingsSection>
       </div>
+      <AddProviderAccountDialog
+        open={customProviderDialogOpen}
+        onOpenChange={setCustomProviderDialogOpen}
+        providers={[{ provider: "pi", label: t("settings:openAiCompatibleProvider") }]}
+        initialProvider="pi"
+        existingIds={new Set(configuredInstances.map((instance) => String(instance.instanceId)))}
+        configFieldsFor={providerAccountIdentityFields}
+        requireEnvironmentFields
+        title={t("settings:addOpenAiCompatibleProvider")}
+        description={t("settings:openAiCompatibleSetupDescription")}
+        onAdd={addCustomProvider}
+      />
     </div>
   );
 }

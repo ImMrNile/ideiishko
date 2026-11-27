@@ -25,6 +25,11 @@ export const SETTINGS_SECTION_IDS = [
   "models",
   "providers",
   "skills",
+  "search",
+  "browser",
+  "console",
+  "files",
+  "code",
   "usage",
   "connectors",
   "telegram",
@@ -87,9 +92,6 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   { id: "system", label: "common:themeOptions_system" },
 ] as const;
 
-/** Upstream cloud sections (remote devices) that this build does not ship. */
-const UNAVAILABLE_SETTINGS_SECTIONS: ReadonlySet<SettingsSectionId> = new Set(["connections"]);
-
 /** Sections that exist only where their Beta-only feature is on. */
 const SETTINGS_SECTION_BETA_FEATURES: Partial<Record<SettingsSectionId, string>> = {
   connectors: MCP_CONNECTORS_BETA_FEATURE,
@@ -100,7 +102,6 @@ export function isSettingsSectionAvailable(
   section: SettingsSectionId,
   isOn: (feature: string) => boolean = isBetaFeatureOn,
 ): boolean {
-  if (UNAVAILABLE_SETTINGS_SECTIONS.has(section)) return false;
   const feature = SETTINGS_SECTION_BETA_FEATURES[section];
   return feature === undefined || isOn(feature);
 }
@@ -255,6 +256,46 @@ const ALL_SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
     eyebrow: "Screen capture",
   },
   {
+    id: "search",
+    group: "workspace",
+    label: "settings:nav_search",
+    description: "settings:searchToolsDescription",
+    icon: "search-1",
+    eyebrow: "Project search",
+  },
+  {
+    id: "browser",
+    group: "workspace",
+    label: "settings:nav_browser",
+    description: "settings:browserToolsDescription",
+    icon: "globe",
+    eyebrow: "Browser and external links",
+  },
+  {
+    id: "console",
+    group: "workspace",
+    label: "settings:nav_console",
+    description: "settings:consoleToolsDescription",
+    icon: "terminal-1",
+    eyebrow: "Diagnostics and terminal",
+  },
+  {
+    id: "files",
+    group: "workspace",
+    label: "settings:nav_files",
+    description: "settings:filesToolsDescription",
+    icon: "folder",
+    eyebrow: "Workspace files",
+  },
+  {
+    id: "code",
+    group: "workspace",
+    label: "settings:nav_code",
+    description: "settings:codeToolsDescription",
+    icon: "code",
+    eyebrow: "Code and agents",
+  },
+  {
     id: "worktrees",
     group: "workspace",
     label: "settings:nav_worktrees",
@@ -357,6 +398,11 @@ const HOST_SETTINGS_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
   "models",
   "providers",
   "skills",
+  "search",
+  "browser",
+  "console",
+  "files",
+  "code",
   "usage",
   "connectors",
   "integrations",

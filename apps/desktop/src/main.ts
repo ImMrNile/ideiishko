@@ -6279,7 +6279,9 @@ function createWindow(): BrowserWindow {
 
   if (isDevelopment) {
     void window.loadURL(process.env.VITE_DEV_SERVER_URL as string);
-    window.webContents.openDevTools({ mode: "detach" });
+    if (process.env.IISHKO_DISABLE_DEVTOOLS !== "1") {
+      window.webContents.openDevTools({ mode: "detach" });
+    }
   } else {
     void window.loadURL(desktopIdentity.entryUrl);
   }

@@ -15,7 +15,14 @@ import { pluralize } from "@iishko/shared/text";
 
 import type { ProviderUsageProgressTrackProps } from "~/lib/providerUsageDisplay";
 import { formatClockDuration } from "../../session-logic";
-import { formatCompact, formatNumber } from "@iishko/profile-ui/formatting";
+import {
+  formatCompact as formatCompactForLocale,
+  formatNumber as formatNumberForLocale,
+} from "@iishko/profile-ui/formatting";
+import { getFormatLocale } from "~/i18n";
+
+const formatNumber = (value: number) => formatNumberForLocale(value, getFormatLocale());
+const formatCompact = (value: number) => formatCompactForLocale(value, getFormatLocale());
 import {
   compareWithYesterday,
   modelIconProvider,

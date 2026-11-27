@@ -1,27 +1,19 @@
 // FILE: AppRail.tsx
-// Purpose: The rail layout's fixed icon tab strip (Home, Spaces, route destinations, Settings).
+// Purpose: Compatibility surface for the rail navigation redesign. Keeps the
+//          historical AppRail exports so existing imports and tests continue to
+//          work, while rendering the new floating AppNavigationIsland.
 // Layer: App shell component
-// Exports: AppRail, AppRailItem, AppRailPortal, AppRailSlotProvider
-// Depends on: SidebarIconButton and the shared sidebar row tokens. ThreadSidebar owns the
-//             items and their handlers and portals the rail into the slot the route shell
-//             places left of the panel, so no handler moves out of ThreadSidebar.
+// Exports: AppRail, AppRailItem, AppRailPortal, AppRailSlotProvider, useAppRailSlot,
+//          rail glyph helpers and APP_RAIL_GLYPH_CLASS_NAME
 
-import {
-  type ComponentType,
-  createContext,
-  type MouseEvent,
-  type ReactNode,
-  useContext,
-} from "react";
-import { createPortal } from "react-dom";
+import type { ComponentType, MouseEvent, ReactNode } from "react";
 
-import { TasksCoachmark } from "./OneTimeCoachmark";
 import type { RailItemId } from "~/appRail.logic";
-import { useEditorRailStore, type EditorRailItem } from "~/editorRailStore";
 import { createCentralIconComponent } from "~/lib/central-icons";
 import {
   ClockIcon,
   CodeReviewIcon,
+  EllipsisIcon,
   FoldersIcon,
   HomeIcon,
   HubIcon,
@@ -30,19 +22,43 @@ import {
 } from "~/lib/icons";
 import { projectAppearanceKey, type ProjectAppearance } from "~/lib/projectAppearance";
 import { cn } from "~/lib/utils";
-import {
-  SIDEBAR_ROW_ACTIVE_CLASS_NAME,
-  SIDEBAR_ROW_HOVER_CLASS_NAME,
-  SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME,
-} from "~/sidebarRowStyles";
+import { SIDEBAR_ROW_ACTIVE_CLASS_NAME, SIDEBAR_ROW_HOVER_CLASS_NAME } from "~/sidebarRowStyles";
+
 import { ProjectSidebarIcon } from "./ProjectSidebarIcon";
 import type { SidebarActionBadge } from "./Sidebar.logic";
 import { SidebarIconButton } from "./SidebarIconButton";
-import { useTranslation } from "~/i18n";
+import { AppNavigationIsland } from "./AppNavigationIsland";
+
+export interface AppRailProps {
+  readonly items: ReadonlyArray<AppRailItem>;
+  readonly shortcuts: ReadonlyArray<AppRailItem>;
+  readonly moreSlot?: ReactNode;
+  readonly bottomItems: ReadonlyArray<AppRailItem>;
+  readonly bottomSlot?: ReactNode;
+  readonly onContextMenu?: ((event: MouseEvent<HTMLElement>) => void) | undefined;
+}
 
 type RailGlyph = ComponentType<{ className?: string }>;
 /** A rail button's glyph pair: outline at rest, filled while active (like Codex). */
 export type AppRailGlyphs = { readonly idle: RailGlyph; readonly active: RailGlyph };
+
+export interface AppRailItem {
+  readonly id: RailItemId | string;
+  /** Outline and filled glyphs; active rail items render the filled glyph. */
+  readonly glyphs: AppRailGlyphs;
+  /** Used for the tooltip and the screen-reader label. */
+  readonly label: string;
+  /** The item-local signal the sidebar already computes (count, dot, status). */
+  readonly badge: SidebarActionBadge | null;
+  readonly active: boolean;
+  readonly onSelect: () => void;
+  /** Optional hover/focus prewarm hook for route items. */
+  readonly onMouseEnter?: (() => void) | undefined;
+  readonly onFocus?: (() => void) | undefined;
+}
+
+export const APP_RAIL_GLYPH_CLASS_NAME = "size-[1.125rem]";
+export { APP_RAIL_LABEL_KEYS } from "./appRailLabels";
 
 // Glyph components are cached so a shortcut keeps one component identity across renders.
 const glyphCache = new Map<string, AppRailGlyphs>();
@@ -85,8 +101,8 @@ export function railProjectGlyphs(
 
 /** A rail item whose glyph has no solid twin: the same icon at rest and while active. */
 const sameGlyphs = (glyph: RailGlyph): AppRailGlyphs => ({ idle: glyph, active: glyph });
+export const RAIL_MORE_GLYPHS = sameGlyphs(EllipsisIcon);
 
-/** Hugeicons rail items: the same stroke glyph at rest and active. */
 type HugeiconRailItemId =
   | "home"
   | "inbox"
@@ -95,6 +111,7 @@ type HugeiconRailItemId =
   | "tasks"
   | "spaces"
   | "studio";
+
 const RAIL_HUGEICON_GLYPHS: Record<HugeiconRailItemId, AppRailGlyphs> = {
   home: sameGlyphs(HomeIcon),
   inbox: sameGlyphs(InboxIcon),
@@ -102,209 +119,70 @@ const RAIL_HUGEICON_GLYPHS: Record<HugeiconRailItemId, AppRailGlyphs> = {
   automations: sameGlyphs(ClockIcon),
   tasks: sameGlyphs(TasksIcon),
   spaces: sameGlyphs(FoldersIcon),
-  // Hubs (stored id "studio"): the Hugeicons `dashboard-circle` circles.
   studio: sameGlyphs(HubIcon),
 };
 
-/** Central glyphs matching the Codex rail for the remaining fixed rail items. */
-const RAIL_ITEM_GLYPH_NAMES: Record<Exclude<RailItemId, HugeiconRailItemId>, string> = {
-  kanban: "columns-3-wide",
-  settings: "settings-gear-4",
+const RAIL_ITEM_GLYPH_NAMES: Record<Exclude<RailItemId, HugeiconRailItemId | "kanban">, string> = {
+  settings: "IconSettings-3",
 };
 
-function isHugeiconRailItem(id: RailItemId): id is HugeiconRailItemId {
-  return id in RAIL_HUGEICON_GLYPHS;
-}
+const RailKanbanGlyph = createCentralIconComponent("IconKanban");
 
 export function railItemGlyphs(id: RailItemId): AppRailGlyphs {
-  if (isHugeiconRailItem(id)) return RAIL_HUGEICON_GLYPHS[id];
-  return railCentralGlyphs(RAIL_ITEM_GLYPH_NAMES[id]);
+  if (id in RAIL_HUGEICON_GLYPHS) {
+    return RAIL_HUGEICON_GLYPHS[id as HugeiconRailItemId];
+  }
+  if (id === "kanban") {
+    return { idle: RailKanbanGlyph, active: RailKanbanGlyph };
+  }
+  return railCentralGlyphs(
+    RAIL_ITEM_GLYPH_NAMES[id as Exclude<RailItemId, HugeiconRailItemId | "kanban">],
+  );
 }
 
-/** The rail's "more" glyph (Codex's "…"). */
-export const RAIL_MORE_GLYPHS = railCentralGlyphs("dot-grid-1x3-horizontal");
-
-export type AppRailItem = {
-  /** A rail item id, or a shortcut key ("space:…" / "project:…"). */
-  readonly id: string;
-  readonly glyphs: AppRailGlyphs;
-  readonly label: string;
-  readonly badge: SidebarActionBadge | null;
-  readonly active: boolean;
-  readonly onSelect: () => void;
-  readonly onMouseEnter?: (() => void) | undefined;
-  readonly onFocus?: (() => void) | undefined;
-};
-
-type AppRailProps = {
-  items: ReadonlyArray<AppRailItem>;
-  /** Spaces and projects the user added from the "…" menu, below the fixed items. */
-  shortcuts: ReadonlyArray<AppRailItem>;
-  /** The "…" menu trigger, after the shortcuts. */
-  moreSlot?: ReactNode;
-  bottomItems: ReadonlyArray<AppRailItem>;
-  /** Rendered above the bottom items (the usage rings, then the Help menu like Codex's rail). */
-  bottomSlot?: ReactNode;
-  /** Right-click on the rail (offers "Customize"). */
-  onContextMenu?: ((event: MouseEvent) => void) | undefined;
-};
-
-/** Rail glyph size, shared with controls rendered into the rail slot (the Help menu). */
-export const APP_RAIL_GLYPH_CLASS_NAME = "size-5";
-
-/** Rail button box and active/idle tone, shared with controls rendered into the rail slot.
- *  Idle glyphs rest on the section-label grey; hover and the active item are full ink. */
 export function appRailButtonClassName(active: boolean): string {
   return cn(
-    "size-9 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]",
-    active
-      ? SIDEBAR_ROW_ACTIVE_CLASS_NAME
-      : cn(SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME, SIDEBAR_ROW_HOVER_CLASS_NAME),
+    "group relative flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color] duration-150 select-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focus)]/50 focus-visible:outline-none",
+    SIDEBAR_ROW_HOVER_CLASS_NAME,
+    active && SIDEBAR_ROW_ACTIVE_CLASS_NAME,
+    active && "text-[var(--color-text-foreground)]",
   );
 }
 
-export const APP_RAIL_LABEL_KEYS = {
-  home: "common:home",
-  spaces: "common:spaces",
-  inbox: "workspace:inbox",
-  kanban: "workspace:view_kanban",
-  tasks: "chat:tasks",
-  pullRequests: "workspace:codeReview",
-  automations: "automation:detail_breadcrumb",
-  studio: "common:hubs",
-  settings: "workspace:toast_settings",
-  "editor:file": "workspace:toolCallDetails_filesSection",
-  "editor:diff": "workspace:toolCallDetails_diffSection",
-  "editor:search": "workspace:primaryActions_search",
-} as const satisfies Record<RailItemId | `editor:${EditorRailItem["id"]}`, string>;
-
-function AppRailButton({ item }: { item: AppRailItem }) {
-  const { t } = useTranslation();
-
-  const labelKey = Object.hasOwn(APP_RAIL_LABEL_KEYS, item.id)
-    ? APP_RAIL_LABEL_KEYS[item.id as keyof typeof APP_RAIL_LABEL_KEYS]
-    : undefined;
-  const itemLabel = labelKey ? t(labelKey) : item.label;
-  const label = item.badge
-    ? t("common:symbol9", { value0: itemLabel, value1: item.badge.accessibleLabel })
-    : itemLabel;
-  const glyphs = item.glyphs;
-  const button = (
+export function AppRailButton({ item }: { item: AppRailItem }) {
+  const Glyph = item.active ? item.glyphs.active : item.glyphs.idle;
+  return (
     <SidebarIconButton
-      icon={item.active ? glyphs.active : glyphs.idle}
-      iconClassName={APP_RAIL_GLYPH_CLASS_NAME}
-      label={label}
-      size="lg"
-      tooltip={item.id === "tasks" ? undefined : label}
-      tooltipSide="right"
+      icon={Glyph}
+      label={item.label}
+      tooltip={item.label}
+      aria-pressed={item.active}
       aria-current={item.active ? "page" : undefined}
+      data-app-rail-item={item.id}
+      data-active={item.active ? "" : undefined}
       className={appRailButtonClassName(item.active)}
       onClick={item.onSelect}
-      {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
-      {...(item.onFocus ? { onFocus: item.onFocus } : {})}
-    />
-  );
-  return (
-    // The app tour finds rail destinations by their item id.
-    <div className="relative shrink-0" data-app-tour={item.id}>
-      {item.id === "tasks" ? <TasksCoachmark tooltip={label}>{button}</TasksCoachmark> : button}
-      {/* Same corner dot as the Activity bell's unread marker; the count is in the tooltip. */}
+      onMouseEnter={item.onMouseEnter}
+      onFocus={item.onFocus}
+    >
+      <Glyph className={APP_RAIL_GLYPH_CLASS_NAME} />
       {item.badge ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-[var(--color-text-accent)]"
+          className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-[var(--color-text-accent)]"
         />
       ) : null}
-    </div>
+    </SidebarIconButton>
   );
 }
 
-/** The editor view's Files / Diff / Search as rail items (see editorRailStore). */
-function editorRailItem(item: EditorRailItem): AppRailItem {
-  return {
-    id: `editor:${item.id}`,
-    glyphs: sameGlyphs(item.glyph),
-    label: item.label,
-    badge: null,
-    active: item.active,
-    onSelect: item.onSelect,
-  };
+export function AppRail(props: AppRailProps) {
+  return <AppNavigationIsland {...props} />;
 }
 
-export function AppRail({
-  items,
-  shortcuts,
-  moreSlot,
-  bottomItems,
-  bottomSlot,
-  onContextMenu,
-}: AppRailProps) {
-  const { t } = useTranslation();
-
-  // While an editor view is open its panes take the rail's active slot: the
-  // fixed items stay reachable but none reads as the current section.
-  const editorItems = useEditorRailStore((store) => store.items);
-  const fixedItems = editorItems ? items.map((item) => ({ ...item, active: false })) : items;
-  return (
-    <nav
-      aria-label={t("common:primary")}
-      onContextMenu={onContextMenu}
-      className="flex w-(--app-rail-width) shrink-0 flex-col items-center gap-1.5 pt-2.5 pb-2.5 font-system-ui"
-    >
-      <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto [scrollbar-width:none]">
-        {fixedItems.map((item) => (
-          <AppRailButton key={item.id} item={item} />
-        ))}
-        {editorItems && editorItems.length > 0 ? (
-          <div
-            role="group"
-            aria-label={t("workspace:editorPanes")}
-            className="flex w-full flex-col items-center gap-1.5"
-          >
-            <div
-              aria-hidden
-              className="my-0.5 h-px w-5 shrink-0 bg-[var(--app-rail-inset-border)]"
-            />
-            {editorItems.map((item) => (
-              <AppRailButton key={item.id} item={editorRailItem(item)} />
-            ))}
-          </div>
-        ) : null}
-        {shortcuts.length > 0 ? (
-          <>
-            <div
-              aria-hidden
-              className="my-0.5 h-px w-5 shrink-0 bg-[var(--app-rail-inset-border)]"
-            />
-            {shortcuts.map((item) => (
-              <AppRailButton key={item.id} item={item} />
-            ))}
-          </>
-        ) : null}
-        {moreSlot}
-      </div>
-      <div className="flex shrink-0 flex-col items-center gap-1.5">
-        {bottomSlot}
-        {bottomItems.map((item) => (
-          <AppRailButton key={item.id} item={item} />
-        ))}
-      </div>
-    </nav>
-  );
-}
-
-const AppRailSlotContext = createContext<HTMLElement | null>(null);
-
-/** Provided by the route shell with the element the rail renders into. */
-export const AppRailSlotProvider = AppRailSlotContext.Provider;
-
-/** The element the rail renders into (null until the shell mounts); anchors rail popovers. */
-export function useAppRailSlot(): HTMLElement | null {
-  return useContext(AppRailSlotContext);
-}
+export { AppRailSlotProvider, useAppRailSlot } from "./appRailSlot";
 
 /** Renders the rail into the shell's slot; nothing until the slot is mounted. */
 export function AppRailPortal(props: AppRailProps) {
-  const slot = useContext(AppRailSlotContext);
-  return slot ? createPortal(<AppRail {...props} />, slot) : null;
+  return <AppRail {...props} />;
 }

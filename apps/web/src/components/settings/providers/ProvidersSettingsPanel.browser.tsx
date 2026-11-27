@@ -291,6 +291,39 @@ it("expands an agent row to its picker switch, provider-wide fields, and account
   expect(onManageAccounts).toHaveBeenCalledWith("codex");
 });
 
+it("adds an OpenAI-compatible provider with endpoint, secret and automatic model discovery", async () => {
+  const updateSettings = vi.fn();
+  await render(<ProvidersSettingsPanel {...props} updateSettings={updateSettings} />);
+
+  await page.getByRole("button", { name: "Add OpenAI-compatible provider", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add OpenAI-compatible provider" });
+  await dialog.getByRole("textbox", { name: "Label" }).fill("Numes");
+  await dialog
+    .getByRole("textbox", { name: "OpenAI-compatible API URL" })
+    .fill("https://api.numes.ai/api/v1");
+  await dialog.getByLabelText("API key", { exact: false }).fill("test-secret");
+  await dialog.getByRole("button", { name: "Add account", exact: true }).click();
+
+  expect(updateSettings).toHaveBeenCalledWith({
+    providerInstances: expect.objectContaining({
+      pi_numes: expect.objectContaining({
+        driver: "pi",
+        displayName: "Numes",
+        enabled: true,
+        environment: [
+          {
+            name: "OPENAI_COMPATIBLE_BASE_URL",
+            value: "https://api.numes.ai/api/v1",
+            sensitive: false,
+          },
+          { name: "OPENAI_COMPATIBLE_API_KEY", value: "test-secret", sensitive: true },
+          { name: "OPENAI_COMPATIBLE_PROVIDER_NAME", value: "Numes", sensitive: false },
+        ],
+      }),
+    }),
+  });
+});
+
 it("resets the whole agents list, including enablement, from one header action", async () => {
   const updateSettings = vi.fn();
   const updateSettingsAndWait = vi.fn(async () => {});

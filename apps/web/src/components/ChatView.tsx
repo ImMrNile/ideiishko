@@ -85,6 +85,7 @@ import {
   CheckboxCheckedIcon,
   CheckboxUncheckedIcon,
   LoaderCircleIcon,
+  PlusIcon,
   RefreshCwIcon,
   TemporaryThreadIcon,
   FolderIcon,
@@ -6623,6 +6624,17 @@ export default function ChatView({
               />
             ) : null}
             {emptyLandingControls}
+          </div>
+          <div className="mb-2 flex justify-start px-1">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 max-w-full rounded-full bg-background px-3 text-ui-sm shadow-sm"
+              onClick={() => void handleNewChat()}
+            >
+              <PlusIcon aria-hidden />
+              <span className="truncate">{t("workspace:sections_newChat")}</span>
+            </Button>
           </div>
           <div
             className={cn(

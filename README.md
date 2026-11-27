@@ -12,8 +12,10 @@
 
 | Система           | Файл                                                             |
 | ----------------- | ---------------------------------------------------------------- |
-| Windows 10/11 x64 | `IISHKO-IDE-<версия>-x64.exe` (установщик)                       |
+| Windows 10/11 x64 | `IISHKO-IDE-<версия>-x64.exe` (установщик NSIS)                  |
 | Linux x64         | `IISHKO-IDE-<версия>-x86_64.AppImage` (`chmod +x`, затем запуск) |
+
+Для Windows скачайте и запустите установщик `.exe`, затем завершите установку в мастере NSIS. Не используйте cross-built portable ZIP: Windows native dependencies должны собираться для целевой системы. Сборка не подписана, поэтому SmartScreen может показать предупреждение. Для Linux AppImage требуется `libfuse.so.2`; если его нет, распакуйте AppImage (`--appimage-extract`) и запустите `AppRun`.
 
 Рядом с файлами лежит `SHA256SUMS.txt` для проверки загрузки.
 
@@ -70,7 +72,8 @@ bun run i18n:check
 
 ```sh
 bun run build:desktop
-bun run dist:desktop:win     # Windows x64, установщик NSIS
+bun run rust:build           # Нативный Rust addon перед упаковкой
+bun run dist:desktop:win     # Windows x64, установщик NSIS (собирать на Windows)
 bun run dist:desktop:linux   # Linux x64, AppImage
 ```
 

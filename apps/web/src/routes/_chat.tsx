@@ -15,6 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Outlet, createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatShell } from "../components/ChatShell";
+import { MobileAppNavigationIsland } from "../components/MobileAppNavigationIsland";
 
 import {
   goBackInAppHistory,
@@ -22,7 +23,6 @@ import {
   resolveAppNavigationState,
 } from "../appNavigation";
 import { AppRailSlotProvider } from "../components/AppRail";
-import { AppShellTopStrip } from "../components/AppShellTopStrip";
 import { SidebarLeadingControlsDock } from "../components/SidebarHeaderNavigationControls";
 import { resolveSelectableProviderInstanceId, useAppSettings } from "../appSettings";
 import ShortcutsDialog from "../components/ShortcutsDialog";
@@ -609,7 +609,7 @@ function ChatRouteLayout() {
   const isEditorView = useLocation({
     select: (location) => (location.search as { view?: unknown }).view === "editor",
   });
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const isMobile = useIsMobile();
   // Kanban, Pull requests, and Automations take the full width; the panel
   // (Home/Spaces lists) only shows for the items that own one. Forced closed like the
@@ -629,8 +629,8 @@ function ChatRouteLayout() {
     },
     [railHidesPanel, railPanelView, selectRailPanelItem],
   );
-  // ThreadSidebar portals its AppRail into this element, left of the panel.
-  const [railSlot, setRailSlot] = useState<HTMLDivElement | null>(null);
+  // Navigation renders in the top island; no permanent left rail slot remains.
+  const railSlot = null;
   // The route column slides with the panel; the leading controls dock needs it to stay put.
   const [routeColumn, setRouteColumn] = useState<HTMLDivElement | null>(null);
 
@@ -642,7 +642,7 @@ function ChatRouteLayout() {
       collapsible="offcanvas"
       // Match the right dock's soft drawer slide (shared token) instead of the
       // shell's default `ease-linear`. Applied to the container + gap in lockstep.
-      className={cn("h-full text-foreground", SIDEBAR_OFFCANVAS_MOTION_CLASS)}
+      className={cn("z-40 h-full text-foreground", SIDEBAR_OFFCANVAS_MOTION_CLASS)}
       gapClassName={SIDEBAR_OFFCANVAS_MOTION_CLASS}
       transparentSurface
       resizable={THREAD_SIDEBAR_RESIZABLE}
@@ -692,22 +692,20 @@ function ChatRouteLayout() {
       <ThreadRetentionMaintenanceToast />
       <ChatRouteGlobalShortcuts />
       <AppRailSlotProvider value={railSlot}>
+        {isMobile ? <MobileAppNavigationIsland /> : null}
         <SidebarLeadingControlsDock routeColumn={routeColumn} railSlot={railSlot}>
-          {isMobile ? (
-            // Phones show the sidebar as a sheet that carries its own rail (see ThreadSidebar),
-            // so the shell keeps no left column.
-            sidebarElement
-          ) : (
-            <div className="flex min-h-0 shrink-0 flex-col">
-              <AppShellTopStrip />
-              <div className="flex min-h-0 flex-1">
-                <div ref={setRailSlot} className="flex shrink-0" />
-                <div className="app-rail-panel relative flex shrink-0 overflow-hidden [contain:paint]">
-                  {sidebarElement}
-                </div>
-              </div>
-            </div>
-          )}
+          <div className={isMobile || resolvedSidebarOpen ? "contents" : "hidden"}>
+            {sidebarElement}
+          </div>
+          {resolvedSidebarOpen && !isMobile ? (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-hidden="true"
+              className="fixed inset-0 z-30 cursor-default bg-black/35"
+              onClick={() => handleSidebarOpenChange(false)}
+            />
+          ) : null}
           {mainContentShell}
         </SidebarLeadingControlsDock>
       </AppRailSlotProvider>

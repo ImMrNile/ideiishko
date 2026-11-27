@@ -487,13 +487,13 @@ export function ChatHeader({
 }: ChatHeaderProps) {
   const { t } = useTranslation();
 
-  const hideSidebarControls = hideSidebarControlsProp ?? false;
+  const hideSidebarControls = hideSidebarControlsProp ?? true;
   const hideHandoffControls = hideHandoffControlsProp ?? false;
   const showHandoffAction = showHandoffActionProp ?? true;
   const showHeaderActions = showHeaderActionsProp ?? true;
-  const minimalChrome = minimalChromeProp ?? false;
+  const minimalChrome = minimalChromeProp ?? true;
   const showGitActions = showGitActionsProp ?? true;
-  const showDiffToggle = showDiffToggleProp ?? true;
+  const showDiffToggle = showDiffToggleProp ?? false;
   const diffDisabledReason = diffDisabledReasonProp ?? null;
   const rightDockOpen = rightDockOpenProp ?? false;
   const surfaceMode = surfaceModeProp ?? "single";
@@ -645,7 +645,7 @@ export function ChatHeader({
           />
         )}
         {threadTabs ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="mr-auto flex min-w-0 max-w-[min(22rem,28vw)] flex-1 items-center gap-2 overflow-hidden">
             {!minimalChrome && inlineThreadBreadcrumbs.length > 0 ? (
               // Inline lineage for a subagent thread: the tabs own the row, so its
               // parents sit ahead of them instead of stacked above the title.

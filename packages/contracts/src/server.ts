@@ -481,6 +481,53 @@ export const ServerVoiceTranscriptionResult = Schema.Struct({
 });
 export type ServerVoiceTranscriptionResult = typeof ServerVoiceTranscriptionResult.Type;
 
+export const ServerAgentCallChannel = Schema.Literals(["whatsapp", "telegram", "custom"]);
+export type ServerAgentCallChannel = typeof ServerAgentCallChannel.Type;
+
+export const ServerStartAgentCallInput = Schema.Struct({
+  channel: ServerAgentCallChannel,
+  recipient: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  task: TrimmedNonEmptyString.check(Schema.isMaxLength(4_000)),
+  /** Must be set by the explicit owner approval control, never inferred from a prompt. */
+  approved: Schema.Boolean,
+  /** Telegram account can choose messaging vs a voice-gateway call. Other channels default to call. */
+  action: Schema.optional(Schema.Literals(["message", "call"])),
+});
+export type ServerStartAgentCallInput = typeof ServerStartAgentCallInput.Type;
+
+export const ServerStartAgentCallResult = Schema.Struct({
+  channel: ServerAgentCallChannel,
+  mode: Schema.Literals(["call", "message"]),
+  status: Schema.Literals(["initiated", "queued", "sent"]),
+  externalId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  notice: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+});
+export type ServerStartAgentCallResult = typeof ServerStartAgentCallResult.Type;
+
+export const ServerTelegramAccountMessage = Schema.Struct({
+  id: Schema.String,
+  sender: Schema.String,
+  text: Schema.String,
+  date: Schema.String,
+});
+export type ServerTelegramAccountMessage = typeof ServerTelegramAccountMessage.Type;
+
+export const ServerTelegramAccountMessagesInput = Schema.Struct({
+  recipient: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  limit: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(20)),
+  approved: Schema.Boolean,
+});
+export type ServerTelegramAccountMessagesInput = typeof ServerTelegramAccountMessagesInput.Type;
+
+export const ServerTelegramAccountMessagesResult = Schema.Struct({
+  account: Schema.Struct({
+    id: Schema.String,
+    username: Schema.optional(Schema.String),
+  }),
+  messages: Schema.Array(ServerTelegramAccountMessage).check(Schema.isMaxLength(20)),
+});
+export type ServerTelegramAccountMessagesResult = typeof ServerTelegramAccountMessagesResult.Type;
+
 // Compact, stateless recap generation. The caller owns debounce/cache policy so
 // this endpoint never participates in the hot transcript projection path.
 export const ServerGenerateThreadRecapInput = Schema.Struct({

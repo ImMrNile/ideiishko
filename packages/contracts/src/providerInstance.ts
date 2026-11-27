@@ -11,6 +11,10 @@ const PROVIDER_SLUG_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const ENVIRONMENT_VARIABLE_NAME_MAX_CHARS = 128;
 const ENVIRONMENT_VARIABLE_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+export const OPENAI_COMPATIBLE_API_KEY_ENV = "OPENAI_COMPATIBLE_API_KEY";
+export const OPENAI_COMPATIBLE_BASE_URL_ENV = "OPENAI_COMPATIBLE_BASE_URL";
+export const OPENAI_COMPATIBLE_PROVIDER_NAME_ENV = "OPENAI_COMPATIBLE_PROVIDER_NAME";
+
 // Preserve the opaque runtime type while declaring its JSON transport shape.
 const JsonUnknown: Schema.Codec<unknown, unknown> = Schema.Json.pipe(
   Schema.decodeTo(

@@ -503,6 +503,50 @@ describe("useProviderModelCatalog", () => {
     ).toBe(false);
   });
 
+  it("filters disabled models only in the owning provider instance", () => {
+    const customInstanceId = "cursor-work";
+    mocks.useAppSettings.mockReturnValue({
+      settings: {
+        ...SETTINGS,
+        providerInstances: {
+          [customInstanceId]: {
+            driver: "cursor",
+            displayName: "Cursor Work",
+            config: { disabledModels: ["composer-work"] },
+          },
+        },
+      },
+      serverSettings: DEFAULT_SERVER_SETTINGS,
+    });
+    instanceModelQueries.set(customInstanceId, {
+      data: {
+        models: [
+          { slug: "composer-work", name: "Composer Work" },
+          { slug: "composer-free", name: "Composer Free" },
+        ],
+        source: "cursor.cli",
+        cached: false,
+      },
+      isError: false,
+      isFetching: false,
+      isLoading: false,
+      isPlaceholderData: false,
+    });
+
+    const catalog = readCatalogRenders({
+      selectedProvider: "cursor",
+      selectedProviderInstanceId: customInstanceId,
+      discoveryEnabled: true,
+    }).at(-1);
+
+    expect(
+      catalog?.modelOptionsByProviderInstance[customInstanceId]?.map((model) => model.slug),
+    ).toEqual(["composer-free"]);
+    expect(catalog?.modelOptionsByProviderInstance.cursor).not.toEqual(
+      catalog?.modelOptionsByProviderInstance[customInstanceId],
+    );
+  });
+
   it("keeps an undiscovered sibling runtime catalog empty beside a warm default", () => {
     mocks.useAppSettings.mockReturnValue({
       settings: {

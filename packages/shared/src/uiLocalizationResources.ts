@@ -6,6 +6,7 @@ import commonEn from "./locales/en/common.json";
 import computerEn from "./locales/en/computer.json";
 import automationEn from "./locales/en/automation.json";
 import gitEn from "./locales/en/git.json";
+import mediaEn from "./locales/en/media.json";
 import chatRu from "./locales/ru/chat.json";
 import onboardingRu from "./locales/ru/onboarding.json";
 import workspaceRu from "./locales/ru/workspace.json";
@@ -14,6 +15,7 @@ import commonRu from "./locales/ru/common.json";
 import computerRu from "./locales/ru/computer.json";
 import automationRu from "./locales/ru/automation.json";
 import gitRu from "./locales/ru/git.json";
+import mediaRu from "./locales/ru/media.json";
 
 export const uiLocalizationResources = {
   en: {
@@ -25,6 +27,7 @@ export const uiLocalizationResources = {
     computer: computerEn,
     automation: automationEn,
     git: gitEn,
+    media: mediaEn,
   },
   ru: {
     chat: chatRu,
@@ -35,5 +38,6 @@ export const uiLocalizationResources = {
     computer: computerRu,
     automation: automationRu,
     git: gitRu,
+    media: mediaRu,
   },
 } as const;

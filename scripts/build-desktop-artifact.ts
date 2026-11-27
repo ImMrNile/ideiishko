@@ -903,7 +903,7 @@ const installFrozenStageDependencies = Effect.fn("installFrozenStageDependencies
         ...commandOutputOptions(verbose),
         // Windows needs shell mode to resolve .cmd shims (e.g. bun.cmd).
         shell: process.platform === "win32",
-      })`bun install --omit=dev --ignore-scripts --linker hoisted`,
+      })`bun install --omit=dev --ignore-scripts --linker hoisted --os=win32 --cpu=${arch}`,
     );
   } else {
     // Optional per-CPU packages (Claude SDK, esbuild, msgpackr) must match the
@@ -986,6 +986,11 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   } else {
     // No configured feed: embed none, so electron-builder cannot infer one.
     buildConfig.publish = null;
+  }
+
+  if (process.env.IISHKO_DESKTOP_SKIP_NATIVE_REBUILD === "1") {
+    // Explicit portable-package path for dependencies that already ship target prebuilds.
+    buildConfig.npmRebuild = false;
   }
 
   const windowsSigningConfig =
@@ -1384,6 +1389,20 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
         }),
     }),
   );
+
+  if (options.platform === "linux") {
+    const rustStageDir = path.join(stageAppDir, "rust");
+    yield* fs.makeDirectory(rustStageDir, { recursive: true });
+    for (const fileName of ["index.js", "package.json", "iishko-performance.node"]) {
+      const source = path.join(repoRoot, "rust", fileName);
+      if (!(yield* fs.exists(source))) {
+        return yield* new BuildScriptError({
+          message: `Native performance resource is missing: ${source}. Run bun run rust:build before packaging.`,
+        });
+      }
+      yield* fs.copyFile(source, path.join(rustStageDir, fileName));
+    }
+  }
 
   yield* stageDesktopRuntimeResources(
     stageResourcesDir,

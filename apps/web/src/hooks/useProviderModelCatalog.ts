@@ -36,6 +36,7 @@ import {
   mergeDynamicModelOptions,
   type ProviderModelOption,
 } from "../providerModelOptions";
+import { disabledModelIdsForInstance } from "../lib/providerModelVisibility";
 import type { ProviderModelOptionsByProviderInstance } from "../components/chat/ProviderModelPicker";
 
 export interface ProviderModelCatalog {
@@ -612,7 +613,7 @@ export function useProviderModelCatalog(input: {
         instance.provider === "codex" &&
         discovery?.source === "codex-app-server" &&
         discovery.error === undefined;
-      byInstance[instance.instanceId] =
+      const mergedOptions =
         dynamicModels && (dynamicModels.length > 0 || hasCodexCatalog)
           ? mergeDynamicModelOptions({
               provider: instance.provider,
@@ -620,6 +621,10 @@ export function useProviderModelCatalog(input: {
               dynamicModels,
             })
           : staticOptions;
+      const disabledModels = disabledModelIdsForInstance(settings, instance.instanceId);
+      byInstance[instance.instanceId] = mergedOptions.filter(
+        (option) => !disabledModels.has(option.slug),
+      );
       if (instance.provider === "omp") {
         const options = byInstance[instance.instanceId]!;
         byInstance[instance.instanceId] = options.filter(

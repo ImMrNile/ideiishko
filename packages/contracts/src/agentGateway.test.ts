@@ -51,19 +51,19 @@ describe("agent gateway contracts", () => {
     assert.equal(result.runtimeMode, "auto");
   });
 
-  it("accepts one through twenty exact creation entries", () => {
+  it("accepts one through fifty exact creation entries", () => {
     assert.equal(decodeCreate({ requestId: "request-1", threads: [thread] }).threads.length, 1);
     assert.equal(
-      decodeCreate({ requestId: "request-20", threads: Array.from({ length: 20 }, () => thread) })
+      decodeCreate({ requestId: "request-50", threads: Array.from({ length: 50 }, () => thread) })
         .threads.length,
-      20,
+      50,
     );
   });
 
   it("rejects empty and oversized creation plans", () => {
     assert.throws(() => decodeCreate({ requestId: "empty", threads: [] }));
     assert.throws(() =>
-      decodeCreate({ requestId: "too-many", threads: Array.from({ length: 21 }, () => thread) }),
+      decodeCreate({ requestId: "too-many", threads: Array.from({ length: 51 }, () => thread) }),
     );
   });
 

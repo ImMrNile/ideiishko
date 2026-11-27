@@ -1,0 +1,29 @@
+[package]
+name = "iishko-performance"
+version = "0.1.0"
+edition = "2021"
+description = "High-performance workspace operations for IISHKO IDE"
+license = "MIT"
+
+[lib]
+name = "iishko_performance"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+napi = { version = "2.16", default-features = false, features = ["napi4", "tokio_rt"] }
+napi-derive = "2.16"
+tokio = { version = "1.0", features = ["rt-multi-thread", "macros"] }
+walkdir = "2.4"
+rayon = "1.8"
+blake3 = "1.5"
+memmap2 = "0.9"
+
+[build-dependencies]
+napi-build = "2.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

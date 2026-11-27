@@ -22,7 +22,7 @@ import {
   type ProviderInstanceOption,
 } from "~/appSettings";
 import { resolveProviderUsageSummary } from "~/hooks/useProviderUsageSummary";
-import { t, useTranslation } from "~/i18n";
+import { useTranslation } from "~/i18n";
 import { ChevronRightIcon, FolderOpenIcon, PlusIcon } from "~/lib/icons";
 import { providerAccountIdentityLabel } from "~/lib/providerInstancePresentation";
 import {
@@ -51,54 +51,18 @@ import {
   providerInstanceLaunchConfigFor,
 } from "../providers/providerInstallSettings";
 import { SettingsListRow, SettingsSectionShell } from "../SettingsPanelPrimitives";
+import { AddProviderAccountDialog, type AddProviderAccountInput } from "./AddProviderAccountDialog";
 import {
-  AddProviderAccountDialog,
-  type AddProviderAccountConfigField,
-  type AddProviderAccountInput,
-} from "./AddProviderAccountDialog";
+  createProviderAccountInstance,
+  hasCustomOpenAiCredentials,
+  providerAccountIdentityFields,
+} from "./providerAccountCreation";
 import {
   ACCOUNT_STATUS_DOT_CLASS_NAME,
   DefaultAccountBadge,
   providerInstanceUpdater,
   useProviderAccountSignIn,
 } from "./providerAccountShared";
-
-// Paths that give a new account its own identity; asked for when adding one.
-function providerAccountIdentityFields(
-  provider: ProviderKind,
-): ReadonlyArray<AddProviderAccountConfigField> {
-  if (provider === "codex") {
-    return [
-      {
-        key: "homePath",
-        label: t("settings:providers_codexHomePath"),
-        placeholder: "~/.codex-work",
-        description: t("settings:leaveBlankAndIishkoKeepsThisAccountSSign"),
-      },
-    ];
-  }
-  if (provider === "claudeAgent") {
-    return [
-      {
-        key: "configDir",
-        label: t("settings:claudeConfigDirectory"),
-        placeholder: "~/.claude-work",
-        description:
-          "Leave blank and IISHKO keeps this account's sign-in in its own folder. " +
-          "Set a directory to use a Claude config folder you already signed in to.",
-      },
-    ];
-  }
-  if (provider === "pi" || provider === "omp") return [];
-  return [
-    {
-      key: "profileDir",
-      label: t("settings:profileDirectory"),
-      placeholder: t("settings:providerAccountDirectory"),
-      description: t("settings:usedAsThisAccountSProviderConfigRootWithout"),
-    },
-  ];
-}
 
 export function ProviderAccountsList(props: {
   provider: ProviderKind;
@@ -128,19 +92,10 @@ export function ProviderAccountsList(props: {
     props.updateSettings({ providerInstances: next as ProviderInstanceConfigMap });
   };
   const addAccount = (input: AddProviderAccountInput) => {
+    const hasCustomOpenAiProvider = hasCustomOpenAiCredentials(input);
     updateInstances({
       ...props.settings.providerInstances,
-      [input.instanceId]: {
-        driver: input.provider,
-        ...(input.displayName ? { displayName: input.displayName } : {}),
-        ...(input.accentColor ? { accentColor: input.accentColor } : {}),
-        enabled: true,
-        config: {
-          // A new account starts from the provider's own binary and endpoint settings.
-          ...providerInstanceLaunchConfigFor(input.provider, props.settings),
-          ...input.config,
-        },
-      },
+      [input.instanceId]: createProviderAccountInstance(input, props.settings),
     });
     toastManager.add({
       type: "success",
@@ -152,10 +107,10 @@ export function ProviderAccountsList(props: {
     });
     // A new account has no sign-in yet unless it points at a folder that already has
     // one, so adding goes straight on to signing in.
-    const pointsAtExistingFolder = Object.values(input.config).some(
-      (value) => value.trim().length > 0,
-    );
-    if (!pointsAtExistingFolder) {
+    const hasExistingConfiguration =
+      hasCustomOpenAiProvider ||
+      Object.values(input.config).some((value) => value.trim().length > 0);
+    if (!hasExistingConfiguration) {
       void startSignIn({
         instanceId: input.instanceId as ProviderInstanceId,
         provider: input.provider,

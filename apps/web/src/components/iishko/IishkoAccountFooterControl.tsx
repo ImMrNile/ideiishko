@@ -31,7 +31,7 @@ import {
 import { openExternalLink } from "~/lib/linkChips";
 import { isMacPlatform } from "~/lib/utils";
 
-export function IishkoAccountFooterControl() {
+export function IishkoAccountFooterControl({ buttonClassName }: { buttonClassName?: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const status = useIishkoAccountStatus().data;
@@ -58,7 +58,7 @@ export function IishkoAccountFooterControl() {
         icon={UserIcon}
         iconClassName="size-5"
         label={title}
-        className={appRailButtonClassName(false)}
+        className={buttonClassName ?? appRailButtonClassName(false)}
       >
         {connected ? (
           <span className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-ui-xs font-semibold text-foreground">
@@ -74,7 +74,12 @@ export function IishkoAccountFooterControl() {
           </span>
         ) : undefined}
       </SidebarIconButton>
-      <ComposerPickerMenuPopup side="right" align="end" className="w-64 min-w-64">
+      <ComposerPickerMenuPopup
+        side="right"
+        align="end"
+        sideOffset={12}
+        className="w-64 min-w-64 max-w-[calc(100vw-2rem)]"
+      >
         <MenuGroup>
           <div className="flex flex-col gap-0.5 px-2 py-1.5">
             <span className="truncate text-ui font-medium text-foreground">{title}</span>

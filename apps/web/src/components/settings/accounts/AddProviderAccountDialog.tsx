@@ -4,7 +4,11 @@
 // Layer: Settings UI components
 // Depends on: dialog primitives, settings select control, account presentation helpers.
 
-import type { ProviderKind } from "@iishko/contracts";
+import type {
+  ProviderInstanceEnvironment,
+  ProviderInstanceEnvironmentVariable,
+  ProviderKind,
+} from "@iishko/contracts";
 import { type FormEvent, useId, useState } from "react";
 
 import {
@@ -36,6 +40,9 @@ export type AddProviderAccountConfigField = {
   readonly label: string;
   readonly placeholder: string;
   readonly description?: string;
+  /** Environment credentials use the server's per-instance secret store when sensitive. */
+  readonly target?: "config" | "environment";
+  readonly sensitive?: boolean;
 };
 
 export type AddProviderAccountInput = {
@@ -45,7 +52,37 @@ export type AddProviderAccountInput = {
   readonly accentColor: string | undefined;
   /** Only the config fields the user filled in. */
   readonly config: Readonly<Record<string, string>>;
+  readonly environment: ProviderInstanceEnvironment;
 };
+
+export function resolveAddProviderAccountFields(
+  fields: ReadonlyArray<AddProviderAccountConfigField>,
+  values: Readonly<Record<string, string>>,
+  requireEnvironmentFields = false,
+) {
+  const config: Record<string, string> = {};
+  const environment: ProviderInstanceEnvironmentVariable[] = [];
+  const environmentFields = fields.filter((field) => field.target === "environment");
+  let filledEnvironmentFields = 0;
+  for (const field of fields) {
+    const value = values[field.key]?.trim();
+    if (!value) continue;
+    if (field.target === "environment") {
+      filledEnvironmentFields += 1;
+      environment.push({ name: field.key, value, sensitive: field.sensitive === true });
+    } else {
+      config[field.key] = value;
+    }
+  }
+  return {
+    config,
+    environment,
+    environmentIncomplete:
+      environmentFields.length > 0 &&
+      filledEnvironmentFields < environmentFields.length &&
+      (requireEnvironmentFields || filledEnvironmentFields > 0),
+  };
+}
 
 export function AddProviderAccountDialog(props: {
   open: boolean;
@@ -55,6 +92,9 @@ export function AddProviderAccountDialog(props: {
   /** Every account id already in use, across providers. */
   existingIds: ReadonlySet<string>;
   configFieldsFor: (provider: ProviderKind) => ReadonlyArray<AddProviderAccountConfigField>;
+  requireEnvironmentFields?: boolean;
+  title?: string;
+  description?: string;
   onAdd: (input: AddProviderAccountInput) => void;
 }) {
   const { t } = useTranslation();
@@ -87,22 +127,28 @@ export function AddProviderAccountDialog(props: {
   const instanceId = idOverride ?? deriveProviderAccountId(provider, label);
   const idError = validateProviderAccountId(instanceId, props.existingIds);
   const configFields = props.configFieldsFor(provider);
+  const { environmentIncomplete } = resolveAddProviderAccountFields(
+    configFields,
+    config,
+    props.requireEnvironmentFields,
+  );
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setSubmitAttempted(true);
-    if (idError !== null) return;
-    const filledConfig: Record<string, string> = {};
-    for (const field of configFields) {
-      const value = config[field.key]?.trim();
-      if (value) filledConfig[field.key] = value;
-    }
+    if (idError !== null || environmentIncomplete) return;
+    const resolved = resolveAddProviderAccountFields(
+      configFields,
+      config,
+      props.requireEnvironmentFields,
+    );
     props.onAdd({
       provider,
       instanceId: instanceId.trim(),
       displayName: label.trim(),
       accentColor,
-      config: filledConfig,
+      config: resolved.config,
+      environment: resolved.environment,
     });
     props.onOpenChange(false);
   };
@@ -111,8 +157,10 @@ export function AddProviderAccountDialog(props: {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup className="max-w-md">
         <DialogHeader>
-          <DialogTitle>{t("settings:addAccount")}</DialogTitle>
-          <DialogDescription>{t("settings:eachAccountSignsInOnItsOwnAndGets")}</DialogDescription>
+          <DialogTitle>{props.title ?? t("settings:addAccount")}</DialogTitle>
+          <DialogDescription>
+            {props.description ?? t("settings:eachAccountSignsInOnItsOwnAndGets")}
+          </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <form id={formId} className="space-y-3" onSubmit={submit} noValidate>
@@ -197,12 +245,18 @@ export function AddProviderAccountDialog(props: {
                 <span className={dialogFieldLabelClassName}>{field.label}</span>
                 <Input
                   size="sm"
+                  type={field.sensitive ? "password" : "text"}
+                  autoComplete={field.sensitive ? "new-password" : "off"}
                   value={config[field.key] ?? ""}
                   onChange={(event) =>
                     setConfig((current) => ({ ...current, [field.key]: event.target.value }))
                   }
+                  aria-label={field.label}
                   placeholder={field.placeholder}
                   spellCheck={false}
+                  aria-invalid={
+                    submitAttempted && field.target === "environment" && environmentIncomplete
+                  }
                 />
                 {field.description ? (
                   <span className="block text-ui-sm text-muted-foreground">
@@ -211,6 +265,11 @@ export function AddProviderAccountDialog(props: {
                 ) : null}
               </label>
             ))}
+            {submitAttempted && environmentIncomplete ? (
+              <span className="block text-ui-sm text-destructive" role="alert">
+                {t("settings:openAiCompatibleCredentialsRequired")}
+              </span>
+            ) : null}
           </form>
         </DialogPanel>
         <DialogFooter>

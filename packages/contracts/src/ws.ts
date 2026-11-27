@@ -218,9 +218,12 @@ import {
   ServerProviderStatusesUpdatedPayload,
   ServerSettingsUpdatedPayload,
   ServerStopLocalServerInput,
+  ServerStartAgentCallInput,
+  ServerTelegramAccountMessagesInput,
   ServerVoicePrewarmInput,
   ServerVoiceTranscriptionInput,
 } from "./server";
+import { MediaGenerateInput, MediaGetGenerationInput, MediaListModelsInput } from "./media";
 import {
   StatsGetProfileStatsInput,
   StatsGetProfileTokenStatsInput,
@@ -407,6 +410,11 @@ export const WS_METHODS = {
   serverReadThreadDiagnostics: "server.readThreadDiagnostics",
   serverPrewarmVoice: "server.prewarmVoice",
   serverTranscribeVoice: "server.transcribeVoice",
+  serverStartAgentCall: "server.startAgentCall",
+  serverTelegramAccountMessages: "server.telegramAccountMessages",
+  mediaListModels: "media.listModels",
+  mediaGenerate: "media.generate",
+  mediaGetGeneration: "media.getGeneration",
   serverGenerateThreadRecap: "server.generateThreadRecap",
   serverGenerateComposerPrediction: "server.generateComposerPrediction",
   serverGenerateAutomationIntent: "server.generateAutomationIntent",
@@ -762,6 +770,11 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.serverReadThreadDiagnostics, ServerReadThreadDiagnosticsInput),
   tagRequestBody(WS_METHODS.serverPrewarmVoice, ServerVoicePrewarmInput),
   tagRequestBody(WS_METHODS.serverTranscribeVoice, ServerVoiceTranscriptionInput),
+  tagRequestBody(WS_METHODS.serverStartAgentCall, ServerStartAgentCallInput),
+  tagRequestBody(WS_METHODS.serverTelegramAccountMessages, ServerTelegramAccountMessagesInput),
+  tagRequestBody(WS_METHODS.mediaListModels, MediaListModelsInput),
+  tagRequestBody(WS_METHODS.mediaGenerate, MediaGenerateInput),
+  tagRequestBody(WS_METHODS.mediaGetGeneration, MediaGetGenerationInput),
   tagRequestBody(WS_METHODS.serverGenerateThreadRecap, ServerGenerateThreadRecapInput),
   tagRequestBody(
     WS_METHODS.serverGenerateComposerPrediction,

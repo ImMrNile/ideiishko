@@ -15,6 +15,7 @@ import { Switch } from "~/components/ui/switch";
 import { useTranslation } from "~/i18n";
 import { openExternalLink } from "~/lib/linkChips";
 import { ensureNativeApi } from "~/nativeApi";
+import { AgentCallGatewayPanel } from "../agent/AgentCallGatewayPanel";
 
 const STATUS_KEY = ["telegramBridge", "status"] as const;
 
@@ -27,6 +28,41 @@ function errorCode(error: unknown): string | null {
 function formatActivity(iso: string | null, locale: string): string | null {
   if (!iso) return null;
   return new Date(iso).toLocaleString(locale, { dateStyle: "short", timeStyle: "medium" });
+}
+
+function TelegramAccountConnections({ className }: { className: string }) {
+  const { t } = useTranslation();
+  return (
+    <section className={className} aria-labelledby="telegram-account-connections">
+      <div className="space-y-1">
+        <h2 id="telegram-account-connections" className="text-ui-lg font-medium">
+          {t("settings:telegram_accountSetupTitle")}
+        </h2>
+        <p className="text-ui text-muted-foreground">
+          {t("settings:telegram_accountSetupDescription")}
+        </p>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div>
+          <h3 className="text-ui font-medium">MTProto</h3>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-ui-sm text-muted-foreground">
+            <li>{t("settings:telegram_mtprotoStepDeveloper")}</li>
+            <li>{t("settings:telegram_mtprotoStepSession")}</li>
+            <li>{t("settings:telegram_mtprotoStepConnect")}</li>
+          </ol>
+        </div>
+        <div>
+          <h3 className="text-ui font-medium">WhatsApp</h3>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-ui-sm text-muted-foreground">
+            <li>{t("settings:telegram_whatsappStepBusiness")}</li>
+            <li>{t("settings:telegram_whatsappStepGateway")}</li>
+            <li>{t("settings:telegram_whatsappStepConsent")}</li>
+          </ol>
+        </div>
+      </div>
+      <AgentCallGatewayPanel />
+    </section>
+  );
 }
 
 export function TelegramBridgePanel({ className }: { className?: string }) {
@@ -119,6 +155,7 @@ export function TelegramBridgePanel({ className }: { className?: string }) {
             {t("settings:telegram_openBotFather")}
           </Button>
         </div>
+        <TelegramAccountConnections className={card} />
       </div>
     );
   }
@@ -191,6 +228,7 @@ export function TelegramBridgePanel({ className }: { className?: string }) {
           </Button>
         </div>
       </div>
+      <TelegramAccountConnections className={card} />
     </div>
   );
 }

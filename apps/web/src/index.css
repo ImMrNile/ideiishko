@@ -243,8 +243,9 @@
     --app-rail-inset-border-width: 0.5px;
     --app-rail-inset-border: color-mix(in srgb, black 10%, transparent);
     --app-rail-inset-border-hover: color-mix(in srgb, black 20%, transparent);
-    --app-rail-inset-radius: calc(var(--radius) * 1.3);
-    --app-rail-inset-gap: 3px;
+    --app-rail-inset-radius: 0px;
+    --app-rail-inset-gap: 0px;
+    --app-top-notch-clearance: 2.75rem;
   }
 
   .dark [data-sidebar-layout="rail"] {
@@ -3368,6 +3369,15 @@ diffs-container {
   transition: border-radius 120ms ease-out var(--app-rail-corner-delay, 0ms);
 }
 
+/* Compact top notch: keep route content clear of the fixed notch without adding side margins. */
+[data-sidebar-layout="rail"] .chat-content-card {
+  padding-top: var(--app-top-notch-clearance, 2.75rem);
+}
+
+[data-sidebar-layout="rail"] [data-slot="sidebar-inset-surface"].app-settings-surface {
+  padding-top: calc(var(--app-top-strip-height, 44px) + var(--app-top-notch-clearance, 2.75rem));
+}
+
 [data-sidebar-layout="rail"] .chat-content-card.h-dvh {
   height: calc(100dvh - var(--app-rail-inset-gap));
 }
@@ -3517,10 +3527,7 @@ diffs-container {
 }
 
 /* Settings floats its top bar over the scrolling page; on the opaque band the page must
-   start below it instead. */
-[data-sidebar-layout="rail"] [data-slot="sidebar-inset-surface"].app-settings-surface {
-  padding-top: var(--app-top-strip-height);
-}
+   start below the strip and compact top notch instead. */
 
 /* Route top bars sit on the shell band; the block's top border replaces their hairline.
    The shell root already paints the band, so they stay clear: a second coat of the
@@ -4126,6 +4133,10 @@ html[data-motion="reduce"] *::after {
   transition-duration: 0s !important;
   transition-delay: 0s !important;
   scroll-behavior: auto !important;
+}
+
+body[data-app-top-notch-mounted="true"] [data-global-window-controls] {
+  display: none;
 }
 
 /* The single IISHKO brand yellow: fills for primary actions only, never text on a light surface. */

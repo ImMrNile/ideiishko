@@ -7987,11 +7987,18 @@ export default function Sidebar() {
         onSelect: () => {
           // Home is the threads panel, so it keeps the Activity view the user chose;
           // only the Spaces drill-in replaces it.
-          if (id === "spaces") setActivityViewEnabledSmoothly(false);
+          if (id === "spaces") {
+            setActivityViewEnabledSmoothly(false);
+            selectRailPanelItem(id);
+            void navigate({ to: "/spaces" });
+            return;
+          }
           selectRailPanelItem(id);
-          // Projects live next to the threads only: from another section, Home and
-          // Spaces go back to the thread view instead of opening over that section.
-          if (!isOnThreadsSection) handleSidebarViewChange("threads");
+          // Projects live next to the threads only: from another section, Home
+          // goes back to the thread view instead of opening over that section.
+          if (!isOnThreadsSection || pathname === "/spaces") {
+            handleSidebarViewChange("threads");
+          }
         },
       };
     }
@@ -8239,7 +8246,7 @@ export default function Sidebar() {
 
   return (
     <>
-      {isMobile ? null : <AppRailPortal {...appRailProps} />}
+      <AppRailPortal {...appRailProps} />
       {railCustomizeAnchor ? (
         <Popover
           open={isCustomizingNav}

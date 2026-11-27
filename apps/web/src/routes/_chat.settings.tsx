@@ -11,6 +11,7 @@ import { useAppSettings } from "../appSettings";
 import { APP_VERSION } from "../branding";
 import { RouteInsetSurface } from "../components/RouteInsetSurface";
 import ReleaseHistoryDialog from "../components/ReleaseHistoryDialog";
+import { SettingsSidebarNav } from "../components/SettingsSidebarNav";
 import { SidebarHeaderNavigationControls } from "../components/SidebarHeaderNavigationControls";
 import {
   CHAT_SURFACE_HEADER_HEIGHT_CLASS,
@@ -32,6 +33,7 @@ import {
   ArchivedSettingsPanel,
   WorktreesSettingsPanel,
 } from "../components/settings/ConversationStorageSettingsPanels";
+import { WorkspaceToolSettingsPanel } from "../components/settings/WorkspaceToolSettingsPanel";
 import {
   AppSnapSettingsPanel,
   NotificationsSettingsPanel,
@@ -58,19 +60,21 @@ import { UsageLimitSettingsSection } from "../components/settings/views/UsageLim
 import { WorktreeDefaultsSection } from "../components/settings/views/WorktreeDefaultsSection";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { useSidebar } from "../components/ui/sidebar";
 import { useDesktopTopBarTrafficLightGutterClassName } from "../hooks/useDesktopTopBarGutter";
 import { useSettingsRestoreDefaults } from "../hooks/useSettingsRestoreDefaults";
 import { useTranslation } from "../i18n";
 import { ACCOUNT_BILLING_ENABLED } from "../lib/accountBillingFlag";
 import { useSettingsComputerRoute } from "../lib/hosts/settingsComputer";
 import { readWorkspaceFrame } from "../lib/hosts/workspaceFrame";
-import { ResetIcon } from "../lib/icons";
+import { ResetIcon, XIcon } from "../lib/icons";
 import { cn } from "../lib/utils";
 import { isProviderKind } from "../providerOrdering";
 import {
   normalizeSettingsSection,
   providerAccountsSectionId,
   SETTINGS_NAV_ITEMS,
+  type SettingsSectionId,
 } from "../settingsNavigation";
 import { SETTINGS_PAGE_BACKGROUND_CLASS_NAME } from "../settingsPanelStyles";
 
@@ -98,6 +102,7 @@ function SettingsRouteView() {
       : null;
   const activeSectionItem = SETTINGS_NAV_ITEMS.find((item) => item.id === activeSection)!;
   const navigate = useNavigate();
+  const { open: sidebarOpen } = useSidebar();
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const openAccount = (instanceId: string | null) => {
     void navigate({
@@ -120,6 +125,19 @@ function SettingsRouteView() {
         account: undefined,
         provider: undefined,
         target: providerAccountsSectionId(provider),
+      }),
+    });
+  };
+
+  const selectSettingsSection = (section: SettingsSectionId, target?: string) => {
+    void navigate({
+      to: "/settings",
+      search: (previous) => ({
+        ...previous,
+        section,
+        target,
+        account: undefined,
+        provider: undefined,
       }),
     });
   };
@@ -237,110 +255,146 @@ function SettingsRouteView() {
             <SidebarHeaderNavigationControls />
           </div>
         </div>
-        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-          <div ref={contentScrollRef} className="flex-1 overflow-y-auto">
-            <div
-              className={cn(
-                "mx-auto w-full px-6 py-8",
-                activeSection === "connectors" || activeSection === "usage"
-                  ? "max-w-4xl"
-                  : "max-w-2xl",
-              )}
-            >
-              <SettingsComputerPicker section={activeSection} />
-              <div className="mb-8 flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <h1 className="flex items-center gap-2 text-xl font-medium tracking-tight text-foreground">
-                    {t(activeSectionItem.label)}
-                    {activeSectionItem.badge ? (
-                      <Badge
-                        variant="outline"
-                        className="rounded-full px-2 font-normal tracking-normal text-muted-foreground"
-                      >
-                        {t(activeSectionItem.badge)}
-                      </Badge>
-                    ) : null}
-                  </h1>
-                  <p className="mt-1.5 text-ui leading-relaxed text-muted-foreground">
-                    {t(activeSectionItem.description)}
-                  </p>
-                </div>
-                {activeSection === "profile" ? null : activeSection === "shortcuts" ? (
-                  <KeyboardShortcutsResetButton />
-                ) : isController ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    className="shrink-0"
-                    disabled={changedSettingLabels.length === 0}
-                    onClick={() => void restoreDefaults()}
+        <div className="flex h-full min-h-0 min-w-0">
+          {!sidebarOpen ? (
+            <aside className="hidden h-full w-60 shrink-0 overflow-y-auto border-r border-border lg:block xl:w-72">
+              <SettingsSidebarNav
+                activeSection={activeSection}
+                onSelectSection={(section, options) =>
+                  selectSettingsSection(section, options?.target)
+                }
+              />
+            </aside>
+          ) : null}
+          <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+            <div ref={contentScrollRef} className="flex-1 overflow-y-auto">
+              <div className="mx-auto w-full max-w-[990px] px-4 py-8 sm:px-6">
+                <label className="mb-6 flex flex-col gap-2 text-ui-sm font-medium lg:hidden">
+                  {t("settings:settings_sections")}
+                  <select
+                    className="h-10 rounded-md border border-border bg-background px-3 text-ui text-foreground"
+                    value={activeSection}
+                    onChange={(event) =>
+                      selectSettingsSection(normalizeSettingsSection(event.target.value))
+                    }
                   >
-                    <ResetIcon className="size-3.5" />
-                    {t("settings:advanced_restoreDefaults")}
-                  </Button>
-                ) : null}
-              </div>
+                    {SETTINGS_NAV_ITEMS.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {t(item.label)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <SettingsComputerPicker section={activeSection} />
+                <div className="mb-8 flex flex-col items-start gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h1 className="flex items-center gap-2 text-xl font-medium tracking-tight text-foreground">
+                        {t(activeSectionItem.label)}
+                        {activeSectionItem.badge ? (
+                          <Badge
+                            variant="outline"
+                            className="rounded-full px-2 font-normal tracking-normal text-muted-foreground"
+                          >
+                            {t(activeSectionItem.badge)}
+                          </Badge>
+                        ) : null}
+                      </h1>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        className="shrink-0 text-muted-foreground"
+                        aria-label={t("common:close")}
+                        title={t("common:close")}
+                        onClick={() => void navigate({ to: "/" })}
+                      >
+                        <XIcon className="size-4" />
+                      </Button>
+                    </div>
+                    <p className="mt-1.5 text-ui leading-relaxed text-muted-foreground">
+                      {t(activeSectionItem.description)}
+                    </p>
+                  </div>
+                  {activeSection === "profile" ? null : activeSection === "shortcuts" ? (
+                    <KeyboardShortcutsResetButton />
+                  ) : isController ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="shrink-0"
+                      disabled={changedSettingLabels.length === 0}
+                      onClick={() => void restoreDefaults()}
+                    >
+                      <ResetIcon className="size-3.5" />
+                      {t("settings:advanced_restoreDefaults")}
+                    </Button>
+                  ) : null}
+                </div>
 
-              {renderRouteOwnedPanel()}
-              {/* These workflow owners stay mounted so drafts, request guards, and pending
+                {renderRouteOwnedPanel()}
+                {/* These workflow owners stay mounted so drafts, request guards, and pending
                   mutations retain route lifetime while inactive panels render no DOM. */}
-              <div className="contents">
-                <NotificationsSettingsPanel
-                  active={activeSection === "notifications"}
-                  settings={settings}
-                  defaults={defaults}
-                  updateSettings={updateSettings}
-                />
-                <AppSnapSettingsPanel
-                  active={activeSection === "appsnap"}
-                  settings={settings}
-                  defaults={defaults}
-                  updateSettings={updateSettings}
-                />
-                <ComputerSettingsPanel
-                  active={activeSection === "computer"}
-                  settings={settings}
-                  defaults={defaults}
-                  updateSettings={updateSettings}
-                />
-                <WorktreesSettingsPanel active={activeSection === "worktrees"} />
-                <ArchivedSettingsPanel active={activeSection === "archived"} />
-                <ModelsSettingsPanel
-                  active={activeSection === "models"}
-                  settings={settings}
-                  defaults={defaults}
-                  updateSettings={updateSettings}
-                  resetEpoch={resetEpoch}
-                />
-                <AccountsSettingsPanel
-                  active={activeSection === "accounts"}
-                  accountId={settingsAccountTarget}
-                  settings={settings}
-                  defaults={defaults}
-                  updateSettings={updateSettings}
-                  updateSettingsAndWait={updateSettingsAndWait}
-                  onOpenAccount={openAccount}
-                />
-                <ProvidersSettingsPanel
-                  active={activeSection === "providers"}
-                  providerTarget={settingsProviderTarget}
-                  settings={settings}
-                  defaults={defaults}
-                  updateSettings={updateSettings}
-                  updateSettingsAndWait={updateSettingsAndWait}
-                  resetEpoch={resetEpoch}
-                  onManageAccounts={manageAccounts}
-                />
-                <McpConnectorsSettingsPanel active={activeSection === "connectors"} />
-                <ExternalMcpSettingsPanel active={activeSection === "integrations"} />
-                <ConnectionsSettingsPanel
-                  active={activeSection === "connections"}
-                  billingEnabled={billingEnabled}
-                />
-                <AdvancedSettingsPanel
-                  active={activeSection === "advanced"}
-                  resetEpoch={resetEpoch}
-                />
+                <div className="contents">
+                  <NotificationsSettingsPanel
+                    active={activeSection === "notifications"}
+                    settings={settings}
+                    defaults={defaults}
+                    updateSettings={updateSettings}
+                  />
+                  <AppSnapSettingsPanel
+                    active={activeSection === "appsnap"}
+                    settings={settings}
+                    defaults={defaults}
+                    updateSettings={updateSettings}
+                  />
+                  <ComputerSettingsPanel
+                    active={activeSection === "computer"}
+                    settings={settings}
+                    defaults={defaults}
+                    updateSettings={updateSettings}
+                  />
+                  <WorktreesSettingsPanel active={activeSection === "worktrees"} />
+                  <ArchivedSettingsPanel active={activeSection === "archived"} />
+                  {["search", "browser", "console", "files", "code"].includes(activeSection) ? (
+                    <WorkspaceToolSettingsPanel section={activeSection} />
+                  ) : null}
+                  <ModelsSettingsPanel
+                    active={activeSection === "models"}
+                    settings={settings}
+                    defaults={defaults}
+                    updateSettings={updateSettings}
+                    resetEpoch={resetEpoch}
+                  />
+                  <AccountsSettingsPanel
+                    active={activeSection === "accounts"}
+                    accountId={settingsAccountTarget}
+                    settings={settings}
+                    defaults={defaults}
+                    updateSettings={updateSettings}
+                    updateSettingsAndWait={updateSettingsAndWait}
+                    onOpenAccount={openAccount}
+                  />
+                  <ProvidersSettingsPanel
+                    active={activeSection === "providers"}
+                    providerTarget={settingsProviderTarget}
+                    settings={settings}
+                    defaults={defaults}
+                    updateSettings={updateSettings}
+                    updateSettingsAndWait={updateSettingsAndWait}
+                    resetEpoch={resetEpoch}
+                    onManageAccounts={manageAccounts}
+                  />
+                  <McpConnectorsSettingsPanel active={activeSection === "connectors"} />
+                  <ExternalMcpSettingsPanel active={activeSection === "integrations"} />
+                  <ConnectionsSettingsPanel
+                    active={activeSection === "connections"}
+                    billingEnabled={billingEnabled}
+                  />
+                  <AdvancedSettingsPanel
+                    active={activeSection === "advanced"}
+                    resetEpoch={resetEpoch}
+                  />
+                </div>
               </div>
             </div>
           </div>

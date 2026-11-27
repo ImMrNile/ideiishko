@@ -27,7 +27,12 @@ export async function stageCloudflared(
     } else {
       // Cloudflare publishes only x86 Windows executables; ARM Windows requires OS emulation.
       const assetArch = platform === "win" ? "x64" : arch;
-      await copyFile(await installCloudflared(temporary, targetPlatform, assetArch), binary);
+      const cacheDirectory = join(
+        tmpdir(),
+        "iishko-cloudflared-download-cache",
+        `${targetPlatform}-${assetArch}`,
+      );
+      await copyFile(await installCloudflared(cacheDirectory, targetPlatform, assetArch), binary);
     }
     return binary;
   } finally {

@@ -13,7 +13,7 @@ import { ProviderModelDescriptor } from "./providerDiscovery";
 import { ProviderInstanceId } from "./providerInstance";
 import { ServerProviderAuthStatus } from "./server";
 
-export const IISHKO_GATEWAY_MAX_THREADS_PER_OPERATION = 20;
+export const IISHKO_GATEWAY_MAX_THREADS_PER_OPERATION = 50;
 export const IISHKO_GATEWAY_MAX_REQUEST_ID_LENGTH = 256;
 export const IISHKO_GATEWAY_MAX_WAIT_MS = 60_000;
 

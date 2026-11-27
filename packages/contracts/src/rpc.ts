@@ -408,11 +408,22 @@ import {
   ServerEditKeybindingsResult,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
+  ServerStartAgentCallInput,
+  ServerStartAgentCallResult,
+  ServerTelegramAccountMessagesInput,
+  ServerTelegramAccountMessagesResult,
   ServerVoicePrewarmInput,
   ServerVoicePrewarmResult,
   ServerVoiceTranscriptionInput,
   ServerVoiceTranscriptionResult,
 } from "./server";
+import {
+  MediaGenerateInput,
+  MediaGenerationResult,
+  MediaGetGenerationInput,
+  MediaListModelsInput,
+  MediaListModelsResult,
+} from "./media";
 import {
   TerminalAckOutputInput,
   TerminalClearInput,
@@ -1665,6 +1676,39 @@ export const WsServerTranscribeVoiceRpc = Rpc.make(WS_METHODS.serverTranscribeVo
   error: WsRpcError,
 });
 
+export const WsServerStartAgentCallRpc = Rpc.make(WS_METHODS.serverStartAgentCall, {
+  payload: ServerStartAgentCallInput,
+  success: ServerStartAgentCallResult,
+  error: WsRpcError,
+});
+
+export const WsServerTelegramAccountMessagesRpc = Rpc.make(
+  WS_METHODS.serverTelegramAccountMessages,
+  {
+    payload: ServerTelegramAccountMessagesInput,
+    success: ServerTelegramAccountMessagesResult,
+    error: WsRpcError,
+  },
+);
+
+export const WsMediaListModelsRpc = Rpc.make(WS_METHODS.mediaListModels, {
+  payload: MediaListModelsInput,
+  success: MediaListModelsResult,
+  error: WsRpcError,
+});
+
+export const WsMediaGenerateRpc = Rpc.make(WS_METHODS.mediaGenerate, {
+  payload: MediaGenerateInput,
+  success: MediaGenerationResult,
+  error: WsRpcError,
+});
+
+export const WsMediaGetGenerationRpc = Rpc.make(WS_METHODS.mediaGetGeneration, {
+  payload: MediaGetGenerationInput,
+  success: MediaGenerationResult,
+  error: WsRpcError,
+});
+
 export const WsServerGenerateThreadRecapRpc = Rpc.make(WS_METHODS.serverGenerateThreadRecap, {
   payload: ServerGenerateThreadRecapInput,
   success: ServerGenerateThreadRecapResult,
@@ -2526,6 +2570,11 @@ export type WsFeatureRpc =
   | typeof WsServerReadThreadDiagnosticsRpc
   | typeof WsServerPrewarmVoiceRpc
   | typeof WsServerTranscribeVoiceRpc
+  | typeof WsServerStartAgentCallRpc
+  | typeof WsServerTelegramAccountMessagesRpc
+  | typeof WsMediaListModelsRpc
+  | typeof WsMediaGenerateRpc
+  | typeof WsMediaGetGenerationRpc
   | typeof WsServerGenerateThreadRecapRpc
   | typeof WsServerGenerateComposerPredictionRpc
   | typeof WsServerGenerateAutomationIntentRpc
@@ -2742,6 +2791,11 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsServerReadThreadDiagnosticsRpc,
   WsServerPrewarmVoiceRpc,
   WsServerTranscribeVoiceRpc,
+  WsServerStartAgentCallRpc,
+  WsServerTelegramAccountMessagesRpc,
+  WsMediaListModelsRpc,
+  WsMediaGenerateRpc,
+  WsMediaGetGenerationRpc,
   WsServerGenerateThreadRecapRpc,
   WsServerGenerateComposerPredictionRpc,
   WsServerGenerateAutomationIntentRpc,

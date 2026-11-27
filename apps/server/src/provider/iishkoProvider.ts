@@ -8,7 +8,18 @@ import { dirname, join } from "node:path";
 
 import type { Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import {
+  OPENAI_COMPATIBLE_API_KEY_ENV,
+  OPENAI_COMPATIBLE_BASE_URL_ENV,
+  OPENAI_COMPATIBLE_PROVIDER_NAME_ENV,
+} from "@iishko/contracts";
 import { decodeOutboundJson, outboundHttp } from "@iishko/shared/outboundHttp";
+
+export {
+  OPENAI_COMPATIBLE_API_KEY_ENV,
+  OPENAI_COMPATIBLE_BASE_URL_ENV,
+  OPENAI_COMPATIBLE_PROVIDER_NAME_ENV,
+} from "@iishko/contracts";
 
 import {
   getIishkoSessionBaseUrl,
@@ -51,7 +62,7 @@ export const IISHKO_PREFERRED_MODEL_IDS: ReadonlyArray<string> = [
 // Media, speech and retrieval models cannot drive a tool-calling coding agent.
 // The gateway's `auto` router ignores tool definitions.
 const NON_AGENT_MODEL_PATTERN =
-  /i2v|t2v|img2video|text2video|video|image|tts|whisper|embed|rerank|dall-?e|flux|sora|kling|vidu|pixverse|happyhorse|wan2|diffusion|music|suno|speech/iu;
+  /i2v|t2v|img2video|text2video|video|zvid|image|tts|whisper|embed|rerank|dall-?e|flux|sora|kling|vidu|pixverse|happyhorse|wan2|diffusion|music|suno|speech|(?:^|\/)asr-/iu;
 const MODELS_TTL_MS = 5 * 60_000;
 const modelCache = new Map<
   string,
@@ -168,14 +179,11 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-export function resolveIishkoBaseUrl(
-  environment: Readonly<NodeJS.ProcessEnv>,
-  sessionBaseUrl?: string | undefined,
-): string {
-  const override = environment[IISHKO_API_BASE_URL_ENV]?.trim();
-  if (!override) return sessionBaseUrl ?? IISHKO_DEFAULT_BASE_URL;
+export function parseOpenAiCompatibleBaseUrl(value: string | undefined): string | undefined {
+  const candidate = value?.trim();
+  if (!candidate) return undefined;
   try {
-    const url = new URL(override);
+    const url = new URL(candidate);
     const loopback = url.hostname === "127.0.0.1" || url.hostname === "localhost";
     if (
       (url.protocol === "https:" || (url.protocol === "http:" && loopback)) &&
@@ -187,9 +195,18 @@ export function resolveIishkoBaseUrl(
       return url.href.replace(/\/+$/u, "");
     }
   } catch {
-    // An invalid override keeps the production gateway.
+    // Invalid custom endpoints are rejected by the caller.
   }
-  return IISHKO_DEFAULT_BASE_URL;
+  return undefined;
+}
+
+export function resolveIishkoBaseUrl(
+  environment: Readonly<NodeJS.ProcessEnv>,
+  sessionBaseUrl?: string | undefined,
+): string {
+  const override = environment[IISHKO_API_BASE_URL_ENV]?.trim();
+  if (!override) return sessionBaseUrl ?? IISHKO_DEFAULT_BASE_URL;
+  return parseOpenAiCompatibleBaseUrl(override) ?? IISHKO_DEFAULT_BASE_URL;
 }
 
 function positiveInteger(value: unknown): number | undefined {
@@ -228,6 +245,7 @@ export function sortIishkoModelIds<T extends { readonly id: string }>(
 export function parseIishkoModels(
   payload: unknown,
   baseUrl: string = IISHKO_DEFAULT_BASE_URL,
+  options: { readonly defaultVision?: boolean | undefined } = {},
 ): Model<"openai-completions">[] {
   const data = record(payload)?.data;
   if (!Array.isArray(data)) throw new Error("Invalid IISHKO model list.");
@@ -239,14 +257,34 @@ export function parseIishkoModels(
     const endpoints = dto?.supported_endpoint_types;
     if (Array.isArray(endpoints) && !endpoints.includes("openai")) continue;
     if (id === "auto" || NON_AGENT_MODEL_PATTERN.test(id)) continue;
+    const parameters = Array.isArray(dto?.supported_parameters)
+      ? dto.supported_parameters.filter((value): value is string => typeof value === "string")
+      : [];
+    const reasoning = parameters.includes("reasoning") || parameters.includes("reasoning_effort");
+    const architecture = record(dto?.architecture);
+    const modalityLists = [architecture?.input_modalities, dto?.input_modalities, dto?.modalities];
+    const declaredModalities = modalityLists.find(
+      (modalities): modalities is unknown[] => Array.isArray(modalities) && modalities.length > 0,
+    );
+    const capabilities = record(dto?.capabilities);
+    const declaredVision = capabilities?.vision ?? dto?.vision;
+    const supportsImages = declaredModalities
+      ? declaredModalities.includes("image")
+      : typeof declaredVision === "boolean"
+        ? declaredVision
+        : parameters.some((parameter) =>
+              ["vision", "image", "images", "image_url", "input_image"].includes(parameter),
+            )
+          ? true
+          : (options.defaultVision ?? /^(?:claude|gpt|gemini)/iu.test(id));
     models.set(id, {
       id,
       name: id,
       provider: IISHKO_PROVIDER_ID,
       api: "openai-completions",
       baseUrl,
-      reasoning: false,
-      input: /^(?:claude|gpt|gemini)/iu.test(id) ? ["text", "image"] : ["text"],
+      reasoning,
+      input: supportsImages ? ["text", "image"] : ["text"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow:
         positiveInteger(dto?.context_length) ??
@@ -259,7 +297,7 @@ export function parseIishkoModels(
       compat: {
         supportsStore: false,
         supportsDeveloperRole: false,
-        supportsReasoningEffort: false,
+        supportsReasoningEffort: reasoning,
         maxTokensField: "max_tokens",
       },
     });
@@ -273,6 +311,10 @@ export async function fetchIishkoModels(
     readonly baseUrl?: string | undefined;
     readonly signal?: AbortSignal | undefined;
     readonly request?: typeof outboundHttp.request | undefined;
+    /** Override product headers when the same OpenAI discovery transports a custom provider. */
+    readonly requestHeaders?: Readonly<Record<string, string>> | undefined;
+    /** Custom accounts opt into image input when the catalog omits modality metadata. */
+    readonly defaultVision?: boolean | undefined;
   } = {},
 ): Promise<Model<"openai-completions">[]> {
   const baseUrl = options.baseUrl ?? IISHKO_DEFAULT_BASE_URL;
@@ -283,8 +325,10 @@ export async function fetchIishkoModels(
     headers: {
       accept: "application/json",
       authorization: `Bearer ${apiKey}`,
-      [IISHKO_CLIENT_HEADER.toLowerCase()]: iishkoClientHeaderValue(),
-      [IISHKO_IDE_HEADER.toLowerCase()]: "true",
+      ...(options.requestHeaders ?? {
+        [IISHKO_CLIENT_HEADER.toLowerCase()]: iishkoClientHeaderValue(),
+        [IISHKO_IDE_HEADER.toLowerCase()]: "true",
+      }),
     },
     ...(options.signal ? { signal: options.signal } : {}),
     policy: {
@@ -312,6 +356,7 @@ export async function fetchIishkoModels(
   return parseIishkoModels(
     decodeOutboundJson(response, { maxDepth: 16, maxNodes: 100_000 }),
     baseUrl,
+    { defaultVision: options.defaultVision },
   );
 }
 
@@ -326,6 +371,8 @@ export async function loadIishkoModels(
     readonly baseUrl?: string | undefined;
     readonly signal?: AbortSignal | undefined;
     readonly request?: typeof outboundHttp.request | undefined;
+    readonly requestHeaders?: Readonly<Record<string, string>> | undefined;
+    readonly defaultVision?: boolean | undefined;
     readonly forceRefresh?: boolean | undefined;
     /** Stable identity of the account; session tokens rotate, so they cannot key the cache. */
     readonly cacheKey?: string | undefined;
@@ -466,5 +513,89 @@ export async function refreshPiIishkoModels(
     await runtime.refresh({ allowNetwork: false });
   } catch {
     // A rejected key, an offline gateway or an older Pi SDK leaves IISHKO models unavailable.
+  }
+}
+
+export interface OpenAiCompatibleProviderConfig {
+  readonly providerId: string;
+  readonly providerName: string;
+  readonly baseUrl: string;
+  readonly apiKey: string;
+}
+
+/** Resolves an isolated OpenAI-compatible account without consulting ambient credentials. */
+export function resolveOpenAiCompatibleProviderConfig(
+  environment: Readonly<NodeJS.ProcessEnv>,
+  instanceId: string,
+): OpenAiCompatibleProviderConfig | undefined {
+  const apiKey = environment[OPENAI_COMPATIBLE_API_KEY_ENV]?.trim();
+  const baseUrl = parseOpenAiCompatibleBaseUrl(environment[OPENAI_COMPATIBLE_BASE_URL_ENV]);
+  if (!apiKey || !baseUrl || !/^[A-Za-z][A-Za-z0-9_-]*$/u.test(instanceId)) return undefined;
+  return {
+    providerId: `openai-compatible-${instanceId}`,
+    providerName: environment[OPENAI_COMPATIBLE_PROVIDER_NAME_ENV]?.trim() || instanceId,
+    baseUrl,
+    apiKey,
+  };
+}
+
+/** Registers a custom provider inside one Pi account runtime; no credential crosses accounts. */
+export async function refreshPiOpenAiCompatibleModels(
+  runtime: ModelRuntime,
+  importPackage: PiPackageImporter,
+  options: {
+    readonly environment: Readonly<NodeJS.ProcessEnv>;
+    readonly instanceId?: string | undefined;
+    readonly signal?: AbortSignal | undefined;
+    readonly request?: typeof outboundHttp.request | undefined;
+  },
+): Promise<void> {
+  const environment = options.environment;
+  const config = options.instanceId
+    ? resolveOpenAiCompatibleProviderConfig(environment, options.instanceId)
+    : undefined;
+  if (!config || environment.PI_OFFLINE !== undefined || options.signal?.aborted) return;
+  try {
+    const discovered = await loadIishkoModels(config.apiKey, {
+      baseUrl: config.baseUrl,
+      signal: options.signal,
+      request: options.request,
+      requestHeaders: {},
+      defaultVision: true,
+      cacheKey: `openai-compatible:${options.instanceId}`,
+      cachePath: iishkoModelsCachePath(),
+    });
+    if (discovered.length === 0 || options.signal?.aborted) return;
+    const models = discovered.map(({ headers: _headers, ...model }) => ({
+      ...model,
+      provider: config.providerId,
+    }));
+    const [{ createProvider, envApiKeyAuth }, { openAICompletionsApi }] = await Promise.all([
+      importPackage<typeof import("@earendil-works/pi-ai")>("@earendil-works/pi-ai"),
+      importPackage<typeof import("@earendil-works/pi-ai/api/openai-completions.lazy")>(
+        "@earendil-works/pi-ai/api/openai-completions.lazy",
+      ),
+    ]);
+    runtime.registerNativeProvider(
+      createProvider({
+        id: config.providerId,
+        name: config.providerName,
+        baseUrl: config.baseUrl,
+        auth: {
+          apiKey: {
+            ...envApiKeyAuth("OpenAI-compatible API key", [OPENAI_COMPATIBLE_API_KEY_ENV]),
+            resolve: async () => ({
+              auth: { apiKey: config.apiKey },
+              source: config.providerName,
+            }),
+          },
+        },
+        models,
+        api: openAICompletionsApi(),
+      }),
+    );
+    await runtime.refresh({ allowNetwork: false });
+  } catch {
+    // Invalid credentials and unreachable custom catalogs stay unavailable to this account only.
   }
 }

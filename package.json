@@ -37,6 +37,7 @@
     "postinstall": "node scripts/patch-workspace-typescript.ts && effect-tsgo patch --typescript --typescript-package @typescript/native",
     "prepare": "node scripts/install-git-hooks.ts",
     "typecheck": "node scripts/typecheck.ts",
+    "rust:build": "node scripts/build-native-performance.mjs",
     "typecheck:tsc": "effect-tsgo patch --typescript --typescript-package @typescript/native && turbo run typecheck",
     "typecheck:native": "bun run typecheck",
     "typecheck:legacy": "turbo run typecheck:legacy",

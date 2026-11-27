@@ -43,6 +43,7 @@
     "open": "^10.1.0",
     "reflect-metadata": "0.2.2",
     "smol-toml": "^1.7.0",
+    "teleproto": "^1.234.0",
     "typescript": "catalog:",
     "undici": "8.10.2",
     "ws": "^8.21.0",

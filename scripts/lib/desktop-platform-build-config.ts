@@ -59,6 +59,12 @@ const MAC_DMG_ICON_PATH = "icon.icns";
 // Every Mach-O file, helper app and framework is still signed.
 export const MAC_SIGN_IGNORE_PATTERNS = ["\\.pak$"] as const;
 const NODE_PTY_ASAR_UNPACK_GLOBS = ["node_modules/node-pty/**"] as const;
+// Build with `bun run rust:build` before packaging. Other platforms use the JS fallback.
+const NATIVE_PERFORMANCE_RESOURCES = [
+  { from: "rust/index.js", to: "native/iishko-performance/index.js" },
+  { from: "rust/package.json", to: "native/iishko-performance/package.json" },
+  { from: "rust/iishko-performance.node", to: "native/iishko-performance/iishko-performance.node" },
+] as const;
 
 export interface DesktopPlatformBuildConfig {
   readonly afterSign?: string;
@@ -251,6 +257,7 @@ export function createDesktopPlatformBuildConfig(
         connectorResources,
         licenseResource,
         { from: "apps/desktop/resources/cua-driver", to: "cua-driver" },
+        ...NATIVE_PERFORMANCE_RESOURCES,
       ],
       linux: {
         target: [input.target],

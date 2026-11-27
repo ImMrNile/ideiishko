@@ -3,6 +3,7 @@ import type { Dirent } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runProcess } from "./processRunner";
+import { getNativePerformance } from "./nativePerformance";
 
 import {
   FilesystemBrowseInput,
@@ -1026,6 +1027,42 @@ export async function searchWorkspaceContent(
   const filePaths = index.entries
     .filter((entry) => entry.kind === "file")
     .map((entry) => entry.path);
+
+  const native = getNativePerformance();
+  if (native) {
+    try {
+      const result = await native.searchFiles({
+        root: input.cwd,
+        files: filePaths,
+        query: normalizedQuery,
+        maxResultsPerFile: CONTENT_SEARCH_MAX_MATCHES_PER_FILE,
+        maxFileBytes: CONTENT_SEARCH_MAX_FILE_BYTES,
+        timeBudgetMs: CONTENT_SEARCH_TIME_BUDGET_MS,
+        maxLineChars: PROJECT_SEARCH_CONTENT_MAX_LINE_LENGTH,
+      });
+      const matches = result.matches
+        .map((match) => ({
+          path: match.relativePath,
+          lineNumber: match.lineNumber,
+          lineText: match.line,
+        }))
+        .toSorted((left, right) => {
+          const pathDelta = left.path.localeCompare(right.path);
+          return pathDelta !== 0 ? pathDelta : left.lineNumber - right.lineNumber;
+        })
+        .slice(0, limit);
+      return {
+        matches,
+        truncated:
+          index.truncated ||
+          result.truncated ||
+          result.totalMatches > limit ||
+          result.filesSearched < filePaths.length,
+      };
+    } catch {
+      // Optional acceleration never changes search semantics; failures use the JS path below.
+    }
+  }
 
   const deadline = Date.now() + CONTENT_SEARCH_TIME_BUDGET_MS;
   const collected: ContentSearchMatch[] = [];

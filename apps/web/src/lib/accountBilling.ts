@@ -1,6 +1,7 @@
 // Account billing reads and redirects stay bound to the identity that opened Settings.
 import type { AccountBillingStatus, NativeApi } from "@iishko/contracts";
 import { ensureNativeApi } from "~/nativeApi";
+import { getFormatLocale } from "~/i18n";
 import { accountStatusScope } from "./hosts/controlQueryScope";
 
 export async function runAccountBillingOperation<T>(
@@ -23,8 +24,11 @@ export async function runAccountBillingOperation<T>(
   return result;
 }
 
-export function formatBillingPrice(plan: AccountBillingStatus["plans"][number]): string {
-  const formatter = new Intl.NumberFormat(undefined, {
+export function formatBillingPrice(
+  plan: AccountBillingStatus["plans"][number],
+  locale = getFormatLocale(),
+): string {
+  const formatter = new Intl.NumberFormat(locale, {
     style: "currency",
     currency: plan.currency,
   });

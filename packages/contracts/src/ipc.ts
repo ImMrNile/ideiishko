@@ -368,11 +368,22 @@ import type {
   ServerEditKeybindingsResult,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
+  ServerStartAgentCallInput,
+  ServerStartAgentCallResult,
+  ServerTelegramAccountMessagesInput,
+  ServerTelegramAccountMessagesResult,
   ServerVoicePrewarmInput,
   ServerVoicePrewarmResult,
   ServerVoiceTranscriptionInput,
   ServerVoiceTranscriptionResult,
 } from "./server";
+import type {
+  MediaGenerateInput,
+  MediaGenerationResult,
+  MediaGetGenerationInput,
+  MediaListModelsInput,
+  MediaListModelsResult,
+} from "./media";
 import type {
   TerminalAckOutputInput,
   TerminalClearInput,
@@ -1486,6 +1497,11 @@ export interface NativeApi {
     transcribeVoice: (
       input: ServerVoiceTranscriptionInput,
     ) => Promise<ServerVoiceTranscriptionResult>;
+    /** Optional until every desktop transport forwards the owner-approved call action. */
+    startAgentCall?: (input: ServerStartAgentCallInput) => Promise<ServerStartAgentCallResult>;
+    telegramAccountMessages?: (
+      input: ServerTelegramAccountMessagesInput,
+    ) => Promise<ServerTelegramAccountMessagesResult>;
     upsertKeybinding: (input: ServerUpsertKeybindingInput) => Promise<ServerUpsertKeybindingResult>;
     editKeybindings: (input: ServerEditKeybindingsInput) => Promise<ServerEditKeybindingsResult>;
   };
@@ -1511,6 +1527,14 @@ export interface NativeApi {
     readPlugin: (input: ProviderReadPluginInput) => Promise<ProviderReadPluginResult>;
     listModels: (input: ProviderListModelsInput) => Promise<ProviderListModelsResult>;
     listAgents: (input: ProviderListAgentsInput) => Promise<ProviderListAgentsResult>;
+  };
+  media: {
+    listModels: (input: MediaListModelsInput) => Promise<MediaListModelsResult>;
+    generate: (
+      input: MediaGenerateInput,
+      options?: { readonly signal?: AbortSignal },
+    ) => Promise<MediaGenerationResult>;
+    getGeneration: (input: MediaGetGenerationInput) => Promise<MediaGenerationResult>;
   };
   orchestration: {
     getSnapshot: () => Promise<OrchestrationReadModel>;

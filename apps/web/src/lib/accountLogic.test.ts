@@ -203,7 +203,7 @@ describe("display derivations", () => {
   });
 
   it("builds the public profile URL from the handle", () => {
-    expect(publicProfileUrl("ada")).toBe("https://reformboss.com");
+    expect(publicProfileUrl("ada")).toBe("https://reformboss.com/@ada");
     expect(publicProfileDisplayUrl("ada")).toBe("reformboss.com/@ada");
   });
 
@@ -220,7 +220,7 @@ describe("display derivations", () => {
     {
       profile: { handle: "ada", public: true },
       available: true,
-      expected: "https://reformboss.com",
+      expected: "https://reformboss.com/@ada",
     },
     { profile: { handle: "ada", public: true }, available: false, expected: null },
     { profile: { handle: "ada", public: true }, available: undefined, expected: null },

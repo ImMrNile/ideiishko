@@ -77,6 +77,7 @@ import {
   mapIishkoGatewayError,
   pickIishkoFallbackModelId,
   refreshPiIishkoModels,
+  refreshPiOpenAiCompatibleModels,
 } from "../iishkoProvider.ts";
 import { resolvePiInstallation, type PiPackageImporter } from "../piSdkImports.ts";
 import { buildProviderChildEnvironment } from "../../providerChildEnvironment.ts";
@@ -1835,6 +1836,11 @@ export async function createPiModelRuntime(
   await refreshPiIishkoModels(runtime, importPackage, {
     signal,
     environment: runtimeEnvironment,
+  });
+  await refreshPiOpenAiCompatibleModels(runtime, importPackage, {
+    signal,
+    environment: runtimeEnvironment ?? {},
+    instanceId,
   });
   return runtime;
 }

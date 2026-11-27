@@ -129,7 +129,7 @@ export function SettingsSidebarNav(props: {
   };
 
   return (
-    <div className="px-1.5 py-1.5">
+    <div className="h-full overflow-y-auto px-1.5 py-1.5 pb-10 [scrollbar-width:thin]">
       <div className="mb-3 px-1">
         <SearchInput
           shape="capsule"
@@ -191,6 +191,7 @@ export function SettingsSidebarNav(props: {
                         <button
                           type="button"
                           aria-current={isActive ? "page" : undefined}
+                          title={t("settings:goToSection", { section: t(item.label) })}
                           className={cn(
                             SETTINGS_SIDEBAR_ITEM_CLASS_NAME,
                             isActive

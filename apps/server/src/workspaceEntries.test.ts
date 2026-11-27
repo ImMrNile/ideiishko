@@ -9,6 +9,7 @@ import { Schema } from "effect";
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
 
 import * as ProcessRunner from "./processRunner";
+import { setNativePerformanceForTests } from "./nativePerformance";
 import {
   browseWorkspaceEntries,
   clearWorkspaceIndexCache,
@@ -647,6 +648,7 @@ describe("discoverProjectScripts", () => {
 
 describe("searchWorkspaceContent", () => {
   afterEach(() => {
+    setNativePerformanceForTests(undefined);
     vi.restoreAllMocks();
     for (const dir of tempDirs.splice(0, tempDirs.length)) {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -755,5 +757,62 @@ describe("searchWorkspaceContent", () => {
       { path: "zzz-last.txt", lineNumber: 1, lineText: "needle at the end of the alphabet" },
     ]);
     expect(result.truncated).toBe(false);
+  });
+
+  it("uses the native backend only for the existing safe indexed candidates", async () => {
+    const cwd = makeTempDir("iishko-content-search-native-candidates-");
+    runGit(cwd, ["init"]);
+    writeFile(cwd, ".gitignore", "ignored.ts\n");
+    writeFile(cwd, "ignored.ts", "ignored needle\n");
+    writeFile(cwd, "safe.ts", "safe needle\n");
+    const searchFiles = vi.fn(async (_options: { root: string; files: string[] }) => ({
+      matches: [
+        { relativePath: "safe.ts", lineNumber: 1, column: 1, line: "safe needle" },
+        { relativePath: "safe.ts", lineNumber: 2, column: 1, line: "second match" },
+      ],
+      errors: [],
+      filesSearched: 1,
+      totalMatches: 2,
+      truncated: false,
+    }));
+    setNativePerformanceForTests({ searchFiles });
+
+    const result = await searchWorkspaceContent({ cwd, query: "needle", limit: 1 });
+
+    expect(searchFiles).toHaveBeenCalledOnce();
+    const options = searchFiles.mock.calls[0]![0];
+    expect(options.root).toBe(cwd);
+    expect(options.files).toEqual([".gitignore", "safe.ts"]);
+    expect(options.files).not.toContain("ignored.ts");
+    expect(result.matches).toEqual([{ path: "safe.ts", lineNumber: 1, lineText: "safe needle" }]);
+    expect(result.truncated).toBe(true);
+  });
+
+  it("keeps the JavaScript fallback when native acceleration is unavailable", async () => {
+    setNativePerformanceForTests(null);
+    const cwd = makeTempDir("iishko-content-search-js-fallback-");
+    writeFile(cwd, "src/index.ts", "export function findMe() {}\n");
+
+    const result = await searchWorkspaceContent({ cwd, query: "findme" });
+
+    expect(result.matches).toEqual([
+      { path: "src/index.ts", lineNumber: 1, lineText: "export function findMe() {}" },
+    ]);
+  });
+
+  it("falls back to JavaScript when the native backend fails", async () => {
+    setNativePerformanceForTests({
+      searchFiles: vi.fn(async () => {
+        throw new Error("native unavailable");
+      }),
+    });
+    const cwd = makeTempDir("iishko-content-search-native-failure-");
+    writeFile(cwd, "src/index.ts", "export function findMe() {}\n");
+
+    const result = await searchWorkspaceContent({ cwd, query: "findme" });
+
+    expect(result.matches).toEqual([
+      { path: "src/index.ts", lineNumber: 1, lineText: "export function findMe() {}" },
+    ]);
   });
 });

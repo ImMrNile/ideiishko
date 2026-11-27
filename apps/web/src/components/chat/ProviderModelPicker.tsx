@@ -464,9 +464,17 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
       if (!instance.enabled) {
         return { disabled: true, label: t("chat:disabled"), identity };
       }
+      if (
+        !status &&
+        getModelOptionsForProviderInstance(instance.provider, instance.instanceId).length > 0
+      ) {
+        // A discovered account catalog proves the endpoint is usable even when the
+        // provider status stream has not included the custom instance yet.
+        return { disabled: false, label: null, identity };
+      }
       return { ...resolveLiveProviderAvailability(status), identity };
     },
-    [props.providers, t],
+    [getModelOptionsForProviderInstance, props.providers, t],
   );
 
   const resolveProviderOptionAvailability = useCallback(

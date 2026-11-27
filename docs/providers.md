@@ -19,6 +19,14 @@ consistent workspace.
 | [Oh My Pi](https://reformboss.com/docs)      | Your installed Oh My Pi runtime and configured model providers |
 | [Factory Droid](https://reformboss.com/docs) | Your installed and authenticated Droid runtime                 |
 
+## OpenAI-compatible providers and generative media
+
+**Settings → Providers → Add OpenAI-compatible provider** accepts a display name, API base URL and API key. The key is stored only through the server secret boundary. IISHKO automatically loads the endpoint's `/models` catalog and makes compatible models available to coding agents. Custom-provider models accept image input when the catalog does not declare modalities; an explicit text-only modality list or `vision: false` takes precedence.
+
+Media Studio and Agent Tools share the same media contract. Catalog capabilities (`supported_sizes`, `supported_resolutions`, `supported_durations`, `supported_formats` and defaults) determine the available image size, video resolution, duration and output-format controls. When metadata is absent, the UI offers a small set of generic options plus **Provider default**; the provider remains responsible for validating the selected values. `media-generation` exposes the same catalog and generation parameters to agents.
+
+Agent voice conversations use the existing provider transcription and chat orchestrator. External contact actions require explicit owner approval. WhatsApp/custom calls use a configured voice gateway and report only the status returned by that gateway. Telegram uses the official Bot API to send a task message; Bot API has no outbound voice-call method, so IISHKO does not present that action as a call.
+
 Provider availability can differ between the current stable release and development builds. Use the
 provider settings in your installed IISHKO version as the authoritative list for that build.
 

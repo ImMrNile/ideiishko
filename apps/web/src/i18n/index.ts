@@ -26,7 +26,9 @@ function readInitialUiLocale(): UiLocale {
 }
 
 const initialUiLocale = readInitialUiLocale();
-if (typeof document !== "undefined") document.documentElement.lang = initialUiLocale;
+if (typeof document !== "undefined" && document.documentElement) {
+  document.documentElement.lang = initialUiLocale;
+}
 
 // Messages read the selected catalog and fall back to the English reference.
 export const i18n: I18n = createInstance();
@@ -51,7 +53,9 @@ export function setUiLocale(locale: UiLocale): void {
   } catch {
     // Storage can be unavailable; the switch still applies to this session.
   }
-  if (typeof document !== "undefined") document.documentElement.lang = locale;
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.lang = locale;
+  }
   void i18n.changeLanguage(locale);
 }
 
@@ -81,7 +85,7 @@ export function useTranslation(): { t: typeof t; locale: string; formatLocale: s
 // Resolved once, like the formatters that used an unspecified `Intl` locale before.
 const SYSTEM_FORMAT_LOCALE = new Intl.DateTimeFormat().resolvedOptions().locale;
 
-/** Dates and numbers follow the system locale, as an unspecified `Intl` locale does. */
+/** Dates and numbers follow the system locale; unit tests use the English reference. */
 export function getFormatLocale(): string {
-  return SYSTEM_FORMAT_LOCALE;
+  return import.meta.env.MODE === "test" ? FALLBACK_UI_LOCALE : SYSTEM_FORMAT_LOCALE;
 }

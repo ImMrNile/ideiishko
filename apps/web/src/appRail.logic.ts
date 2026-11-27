@@ -193,7 +193,8 @@ function matchesRoute(pathname: string, route: string): boolean {
 }
 
 /** The route rail item that owns a pathname, or null for thread and chat-index routes. */
-export function railItemForPathname(pathname: string): RailRouteItemId | null {
+export function railItemForPathname(pathname: string): RailItemId | null {
+  if (matchesRoute(pathname, "/spaces")) return "spaces";
   if (matchesRoute(pathname, "/inbox")) return "inbox";
   if (matchesRoute(pathname, "/kanban")) return "kanban";
   if (matchesRoute(pathname, "/tasks")) return "tasks";

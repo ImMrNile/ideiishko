@@ -7,9 +7,9 @@ import { getFormatLocale } from "~/i18n";
 import { formatCompact, formatNumber, formatShortDate } from "./profileFormatting";
 
 describe("profile locale formatting", () => {
-  it("formats dates and numbers with the system locale", () => {
+  it("uses the deterministic English reference locale in unit tests", () => {
     const locale = getFormatLocale();
-    expect(locale).toBe(new Intl.DateTimeFormat().resolvedOptions().locale);
+    expect(locale).toBe("en");
     expect(formatNumber(1234567)).toBe(
       new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(1234567),
     );

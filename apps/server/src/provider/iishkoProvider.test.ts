@@ -12,14 +12,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   IISHKO_DEFAULT_BASE_URL,
+  OPENAI_COMPATIBLE_API_KEY_ENV,
+  OPENAI_COMPATIBLE_BASE_URL_ENV,
+  OPENAI_COMPATIBLE_PROVIDER_NAME_ENV,
   IishkoAuthError,
   fetchIishkoModels,
   loadIishkoModels,
   mapIishkoGatewayError,
+  parseOpenAiCompatibleBaseUrl,
   pickIishkoFallbackModelId,
   parseIishkoModels,
   refreshPiIishkoModels,
+  refreshPiOpenAiCompatibleModels,
   resolveIishkoBaseUrl,
+  resolveOpenAiCompatibleProviderConfig,
 } from "./iishkoProvider.ts";
 import { findModelInRegistry } from "./Layers/PiAdapter.ts";
 import { importTestPiPackage } from "./testing/piSdkFixture.ts";
@@ -28,11 +34,18 @@ const GATEWAY_MODELS = {
   object: "list",
   data: [
     { id: "zeta-chat", object: "model", owned_by: "openai", supported_endpoint_types: ["openai"] },
-    { id: "deepseek-v4-flash", object: "model", supported_endpoint_types: ["openai"] },
+    {
+      id: "deepseek-v4-flash",
+      object: "model",
+      supported_endpoint_types: ["openai"],
+      supported_parameters: ["tools", "reasoning_effort"],
+    },
     { id: "claude-opus-5-5", object: "model", supported_endpoint_types: ["openai"] },
     { id: "liquid/lfm-3-1.7b:free", object: "model", supported_endpoint_types: ["openai"] },
     { id: "auto", object: "model", supported_endpoint_types: ["openai"] },
     { id: "wan26-i2v", object: "model", supported_endpoint_types: ["openai"] },
+    { id: "zvid-wan", object: "model", supported_endpoint_types: ["openai"] },
+    { id: "smbs/ASR-1.7B", object: "model", supported_endpoint_types: ["openai"] },
     { id: "naga-tts", object: "model", supported_endpoint_types: ["openai"] },
     { id: "anthropic-only", object: "model", supported_endpoint_types: ["anthropic"] },
     { id: " padded", object: "model" },
@@ -82,7 +95,35 @@ describe("parseIishkoModels", () => {
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       compat: { supportsDeveloperRole: false, maxTokensField: "max_tokens" },
     });
-    expect(models[1]).toMatchObject({ input: ["text"], contextWindow: 128_000 });
+    expect(models[1]).toMatchObject({
+      input: ["text"],
+      contextWindow: 128_000,
+      reasoning: true,
+      compat: { supportsReasoningEffort: true },
+    });
+  });
+
+  it("enables vision for custom models unless the catalog explicitly denies it", () => {
+    const models = parseIishkoModels(
+      {
+        data: [
+          { id: "numes/deepseek-v4.1-flash" },
+          { id: "text-only", architecture: { input_modalities: ["text"] } },
+          { id: "vision-flag", capabilities: { vision: true } },
+          { id: "no-vision-flag", vision: false },
+        ],
+      },
+      "https://api.numes.ai/api/v1",
+      { defaultVision: true },
+    );
+
+    expect(models.find((model) => model.id === "numes/deepseek-v4.1-flash")?.input).toEqual([
+      "text",
+      "image",
+    ]);
+    expect(models.find((model) => model.id === "text-only")?.input).toEqual(["text"]);
+    expect(models.find((model) => model.id === "vision-flag")?.input).toEqual(["text", "image"]);
+    expect(models.find((model) => model.id === "no-vision-flag")?.input).toEqual(["text"]);
   });
 
   it("rejects a payload without a model list", () => {
@@ -216,6 +257,88 @@ describe("refreshPiIishkoModels", () => {
     });
     expect(request).toHaveBeenCalledTimes(1);
     expect(modelRuntime.getModels("iishko")).toEqual([]);
+  });
+});
+
+describe("OpenAI-compatible provider accounts", () => {
+  async function runtime() {
+    const dir = directory();
+    return ModelRuntime.create({
+      authPath: path.join(dir, "auth.json"),
+      modelsPath: path.join(dir, "models.json"),
+      refreshOnCreate: false,
+    });
+  }
+
+  it("validates the custom endpoint without falling back to the built-in gateway", () => {
+    const environment = {
+      [OPENAI_COMPATIBLE_API_KEY_ENV]: "custom-secret",
+      [OPENAI_COMPATIBLE_BASE_URL_ENV]: "https://models.example.test/v1/",
+      [OPENAI_COMPATIBLE_PROVIDER_NAME_ENV]: "Work models",
+    };
+    expect(resolveOpenAiCompatibleProviderConfig(environment, "pi_work")).toEqual({
+      providerId: "openai-compatible-pi_work",
+      providerName: "Work models",
+      baseUrl: "https://models.example.test/v1",
+      apiKey: "custom-secret",
+    });
+    expect(parseOpenAiCompatibleBaseUrl("http://models.example.test/v1")).toBeUndefined();
+    expect(parseOpenAiCompatibleBaseUrl("http://127.0.0.1:4010/v1")).toBe(
+      "http://127.0.0.1:4010/v1",
+    );
+    expect(
+      resolveOpenAiCompatibleProviderConfig(
+        { ...environment, [OPENAI_COMPATIBLE_BASE_URL_ENV]: "not-a-url" },
+        "pi_work",
+      ),
+    ).toBeUndefined();
+  });
+
+  it("registers discovered models under the isolated custom provider id", async () => {
+    const request = vi.fn(async (_input: OutboundHttpRequest) => response(200, GATEWAY_MODELS));
+    const modelRuntime = await runtime();
+    await refreshPiOpenAiCompatibleModels(modelRuntime, importTestPiPackage, {
+      instanceId: "pi_work",
+      environment: {
+        [OPENAI_COMPATIBLE_API_KEY_ENV]: "custom-secret",
+        [OPENAI_COMPATIBLE_BASE_URL_ENV]: "https://models.example.test/v1",
+        [OPENAI_COMPATIBLE_PROVIDER_NAME_ENV]: "Work models",
+      },
+      request,
+    });
+
+    expect(request).toHaveBeenCalledTimes(1);
+    const input = request.mock.calls[0]![0];
+    expect(String(input.url)).toBe("https://models.example.test/v1/models");
+    expect(new Headers(input.headers).get("authorization")).toBe("Bearer custom-secret");
+    expect(new Headers(input.headers).get("x-iishko-client")).toBeNull();
+    expect(input.policy).toMatchObject({ allowedOrigins: ["https://models.example.test"] });
+    expect(modelRuntime.hasConfiguredAuth("openai-compatible-pi_work")).toBe(true);
+    const registry = new ModelRegistry(modelRuntime);
+    expect(registry.getProviderDisplayName("openai-compatible-pi_work")).toBe("Work models");
+    expect(
+      findModelInRegistry(registry, "openai-compatible-pi_work/liquid/lfm-3-1.7b:free"),
+    ).toMatchObject({
+      provider: "openai-compatible-pi_work",
+      id: "liquid/lfm-3-1.7b:free",
+      baseUrl: "https://models.example.test/v1",
+    });
+    expect(
+      findModelInRegistry(registry, "openai-compatible-pi_work/deepseek-v4-flash")?.input,
+    ).toEqual(["text", "image"]);
+    expect(modelRuntime.getModels("iishko")).toEqual([]);
+  });
+
+  it("does not probe a custom endpoint without complete isolated credentials", async () => {
+    const request = vi.fn(async (_input: OutboundHttpRequest) => response(200, GATEWAY_MODELS));
+    const modelRuntime = await runtime();
+    await refreshPiOpenAiCompatibleModels(modelRuntime, importTestPiPackage, {
+      instanceId: "pi_work",
+      environment: { [OPENAI_COMPATIBLE_BASE_URL_ENV]: "https://models.example.test/v1" },
+      request,
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect(modelRuntime.getModels("openai-compatible-pi_work")).toEqual([]);
   });
 });
 

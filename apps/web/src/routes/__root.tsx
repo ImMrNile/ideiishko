@@ -350,7 +350,11 @@ function RootRouteView() {
   // swallows the click as a window drag (the buttons render but do nothing). Rendering
   // it last in document order guarantees that subtraction wins. (z above dialogs/toasts
   // so it also stays clickable while a modal is open.)
-  const desktopWindowControls = <DesktopWindowControls className="fixed top-0 right-0 z-[250]" />;
+  const desktopWindowControls = (
+    <div data-global-window-controls="">
+      <DesktopWindowControls className="fixed top-0 right-0 z-[250]" />
+    </div>
+  );
   const desktopChrome = (
     <>
       <RunningChatsQuitCoordinator />

@@ -880,6 +880,9 @@ export function createWsNativeApi(): NativeApi {
           return executionRequest(WS_METHODS.serverTranscribeVoice, input, { timeoutMs: null });
         }
       },
+      startAgentCall: (input) => executionRequest(WS_METHODS.serverStartAgentCall, input),
+      telegramAccountMessages: (input) =>
+        executionRequest(WS_METHODS.serverTelegramAccountMessages, input),
       upsertKeybinding: (input) => executionRequest(WS_METHODS.serverUpsertKeybinding, input),
       editKeybindings: (input) => executionRequest(WS_METHODS.serverEditKeybindings, input),
     },
@@ -904,6 +907,15 @@ export function createWsNativeApi(): NativeApi {
       readPlugin: (input) => executionRequest(WS_METHODS.providerReadPlugin, input),
       listModels: (input) => executionRequest(WS_METHODS.providerListModels, input),
       listAgents: (input) => executionRequest(WS_METHODS.providerListAgents, input),
+    },
+    media: {
+      listModels: (input) => executionRequest(WS_METHODS.mediaListModels, input),
+      generate: (input, options) =>
+        executionRequest(WS_METHODS.mediaGenerate, input, {
+          timeoutMs: null,
+          ...(options?.signal ? { signal: options.signal } : {}),
+        }),
+      getGeneration: (input) => executionRequest(WS_METHODS.mediaGetGeneration, input),
     },
     orchestration: {
       getSnapshot: () => executionRequest(ORCHESTRATION_WS_METHODS.getSnapshot),

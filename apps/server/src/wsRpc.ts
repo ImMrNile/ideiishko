@@ -281,6 +281,9 @@ import {
 } from "./wsConnectionSessions";
 import { makeAccountRpcHandlers } from "./wsAccountRpc";
 import { makeIishkoAccount } from "./iishkoAccount";
+import { generateMedia, getMediaGeneration, listMediaModels } from "./mediaGeneration";
+import { startAgentCall } from "./agentCalls";
+import { listTelegramAccountMessages } from "./telegramAccount";
 import { makeIishkoAccountRpcHandlers } from "./wsIishkoAccountRpc";
 import { makeTelegramBridge } from "./telegramBridge/bridge";
 import { makeTelegramOrchestrationPort } from "./telegramBridge/orchestrationPort";
@@ -3004,6 +3007,81 @@ const makeWsRpcHandlersLayer = () =>
               }),
             ),
             "Voice transcription failed",
+          ),
+        [WS_METHODS.serverStartAgentCall]: (input) =>
+          rpcEffect(
+            Effect.gen(function* () {
+              yield* requireWsOwnerSession;
+              const settings = yield* serverSettings.getSettings;
+              return yield* Effect.tryPromise({
+                try: () => startAgentCall({ input, settings }),
+                catch: (cause) =>
+                  cause instanceof Error ? cause : new Error("Agent call failed."),
+              });
+            }),
+            "Agent call failed",
+          ),
+        [WS_METHODS.serverTelegramAccountMessages]: (input) =>
+          rpcEffect(
+            Effect.gen(function* () {
+              yield* requireWsOwnerSession;
+              if (!input.approved) {
+                return yield* Effect.fail(
+                  new WsRpcError({
+                    message: "Explicit owner approval is required to read the Telegram account.",
+                    code: "telegram_account_approval_required",
+                  }),
+                );
+              }
+              const settings = yield* serverSettings.getSettings;
+              return yield* Effect.tryPromise({
+                try: () =>
+                  listTelegramAccountMessages({
+                    settings,
+                    recipient: input.recipient,
+                    limit: input.limit,
+                  }),
+                catch: (cause) =>
+                  cause instanceof Error ? cause : new Error("Telegram account read failed."),
+              });
+            }),
+            "Telegram account read failed",
+          ),
+        [WS_METHODS.mediaListModels]: () =>
+          rpcEffect(
+            Effect.gen(function* () {
+              const settings = yield* serverSettings.getSettings;
+              return yield* Effect.tryPromise({
+                try: (signal) => listMediaModels(settings, { signal }),
+                catch: (cause) =>
+                  cause instanceof Error ? cause : new Error("Media catalog failed."),
+              });
+            }),
+            "Failed to list media models",
+          ),
+        [WS_METHODS.mediaGenerate]: (input) =>
+          rpcEffect(
+            Effect.gen(function* () {
+              const settings = yield* serverSettings.getSettings;
+              return yield* Effect.tryPromise({
+                try: (signal) => generateMedia(settings, input, { signal }),
+                catch: (cause) =>
+                  cause instanceof Error ? cause : new Error("Media generation failed."),
+              });
+            }),
+            "Media generation failed",
+          ),
+        [WS_METHODS.mediaGetGeneration]: (input) =>
+          rpcEffect(
+            Effect.gen(function* () {
+              const settings = yield* serverSettings.getSettings;
+              return yield* Effect.tryPromise({
+                try: (signal) => getMediaGeneration(settings, input, { signal }),
+                catch: (cause) =>
+                  cause instanceof Error ? cause : new Error("Media generation status failed."),
+              });
+            }),
+            "Media generation status failed",
           ),
         [WS_METHODS.serverGenerateThreadRecap]: (input) =>
           rpcEffect(
