@@ -22,6 +22,7 @@ let updates: Array<Record<string, unknown>> = [];
 let getUpdatesStatus: { status: number; body: unknown } | null = null;
 let nextUpdateId = 1;
 const dirs: string[] = [];
+const bridges: ReturnType<typeof makeTelegramBridge>[] = [];
 
 beforeEach(async () => {
   calls = [];
@@ -69,6 +70,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  await Promise.all(bridges.splice(0).map((bridge) => bridge.stop()));
   await new Promise<void>((resolve) => server.close(() => resolve()));
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -95,7 +97,8 @@ function harness(
   const port: TelegramOrchestrationPort = {
     listProjects: async () => [{ id: "p1", title: "Проект" }],
     listThreads: async () => [{ id: "t1", title: "Чат", projectId: "p1" }],
-    listModels: async () => [{ slug: "iishko/kimi-k3", label: "kimi-k3" }],
+    listModels: async () => ({ models: [], incomplete: false }),
+    checkModel: vi.fn(async () => "succeeded" as const),
     createThread: vi.fn(async () => "thread-1"),
     startTurn: vi.fn(async () => undefined),
     interrupt: vi.fn(async () => undefined),
@@ -121,6 +124,7 @@ function harness(
     pollTimeoutSec: 1,
     ...extra,
   });
+  bridges.push(bridge);
   return { bridge, port };
 }
 
@@ -156,6 +160,8 @@ it("validates the token, binds the first /start owner and never exposes the toke
     "projects",
     "threads",
     "model",
+    "models",
+    "smoke",
     "stop",
     "status",
     "help",
@@ -344,4 +350,128 @@ it("regenerates the bind code after five wrong attempts and when it expires", as
 it("rejects an unknown action", async () => {
   const { bridge } = harness();
   await expect(bridge.action({ action: "explode" } as never)).rejects.toBeDefined();
+});
+
+it("paginates every kind, splits long rows, and keeps selection callbacks short", async () => {
+  const models = Array.from({ length: 19 }, (_, i) => {
+    const modelId = `upstream/${String(i).padStart(2, "0")}${"🎨".repeat(240)}`;
+    return {
+      kind: "text" as const,
+      instanceId: "custom",
+      modelId,
+      label: modelId,
+      checkable: true,
+      selection: { provider: "pi" as const, instanceId: "custom", model: modelId },
+    };
+  });
+  const { bridge, port } = harness({
+    listModels: vi.fn<TelegramOrchestrationPort["listModels"]>(async () => ({
+      incomplete: true,
+      models: [
+        ...models,
+        {
+          kind: "image",
+          instanceId: "custom",
+          modelId: "image-last",
+          label: "image-last",
+          checkable: false,
+          media: {} as never,
+        },
+        {
+          kind: "video",
+          instanceId: "custom",
+          modelId: "video-last",
+          label: "video-last",
+          checkable: false,
+          media: {} as never,
+        },
+      ],
+    })),
+  });
+  await bind(bridge);
+  updates.push(message(5, "/models@my_iishko_bot text"));
+  const button = (label: string) =>
+    sent("sendMessage")
+      .flatMap((c) => c.params.reply_markup?.inline_keyboard.flat() ?? [])
+      .findLast((b) => b.text.startsWith(label));
+  const click = (data: string, chat = { id: 5, type: "private" }) =>
+    updates.push({
+      update_id: nextUpdateId++,
+      callback_query: { id: `cb-${nextUpdateId}`, from: { id: 5 }, data, message: { chat } },
+    });
+  await waitFor(() => Boolean(button("Далее")));
+  const firstNext = button("Далее").callback_data;
+  click(firstNext);
+  await waitFor(() => Boolean(button("Выбрать 16:")));
+  click(button("Далее").callback_data);
+  await waitFor(() => Boolean(button("Выбрать 19:")));
+  click(button("Выбрать 19:").callback_data);
+  await waitFor(() => sent("sendMessage").some((c) => c.params.text === "Модель выбрана"));
+  click(button("Изображения").callback_data);
+  await waitFor(() => sent("sendMessage").some((c) => c.params.text.includes("image-last")));
+  click(button("Видео").callback_data);
+  await waitFor(() => sent("sendMessage").some((c) => c.params.text.includes("video-last")));
+  updates.push(message(5, "test selected model"));
+  await waitFor(() => vi.mocked(port.startTurn).mock.calls.length === 1);
+  expect(port.startTurn).toHaveBeenCalledWith(
+    expect.objectContaining({ model: models[18]?.selection }),
+  );
+  expect(port.listModels).toHaveBeenCalledOnce();
+  expect(port.checkModel).not.toHaveBeenCalled();
+  const texts = sent("sendMessage").map((c) => c.params.text as string);
+  for (const { modelId } of models) expect(texts.some((text) => text.includes(modelId))).toBe(true);
+  expect(texts.every((text) => text.length <= 4096)).toBe(true);
+  expect(
+    sent("sendMessage")
+      .flatMap((c) => c.params.reply_markup?.inline_keyboard.flat() ?? [])
+      .every((b) => Buffer.byteLength(b.callback_data) <= 64),
+  ).toBe(true);
+});
+
+it("requires owner, private chat, and explicit confirmation for one check; queued is not success", async () => {
+  const pending = Promise.withResolvers<"queued">();
+  const checkModel = vi.fn(() => pending.promise);
+  const { bridge, port } = harness({
+    checkModel,
+    listModels: vi.fn<TelegramOrchestrationPort["listModels"]>(async () => ({
+      incomplete: false,
+      models: [
+        {
+          kind: "video",
+          instanceId: "custom",
+          modelId: "video",
+          label: "video",
+          checkable: true,
+          media: {} as never,
+        },
+      ],
+    })),
+  });
+  await bind(bridge);
+  updates.push(message(9, "/models video"), message(5, "/models video"));
+  await waitFor(() => sent("sendMessage").some((c) => c.params.text.includes(" | custom | video")));
+  const code = sent("sendMessage").flatMap(
+    (c) => String(c.params.text).match(/[a-f0-9]{12}-1/g) ?? [],
+  )[0];
+  expect(code).toBeDefined();
+  updates.push(
+    message(9, `/smoke ${code} confirm`),
+    message(5, `/smoke ${code} confirm`, { chat: { id: -1, type: "group" } }),
+    message(5, "/smoke all confirm"),
+    message(5, `/smoke ${code}`),
+    message(5, `/smoke ${code} ${code} confirm`),
+    message(5, "/status"),
+  );
+  await waitFor(() => sent("sendMessage").some((c) => c.params.text.includes("Состояние:")));
+  expect(port.listModels).toHaveBeenCalledOnce();
+  expect(checkModel).not.toHaveBeenCalled();
+  updates.push(message(5, `/smoke ${code} confirm`), message(5, `/smoke ${code} confirm`));
+  await waitFor(() => sent("sendMessage").some((c) => c.params.text.includes("одна проверка")));
+  expect(checkModel).toHaveBeenCalledOnce();
+  pending.resolve("queued");
+  await waitFor(() =>
+    sent("sendMessage").some((c) => c.params.text.includes("Успех не подтверждён")),
+  );
+  expect(sent("sendMessage").some((c) => c.params.text.includes("Успешно:"))).toBe(false);
+  expect(port.startTurn).not.toHaveBeenCalled();
 });

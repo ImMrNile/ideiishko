@@ -20,7 +20,11 @@ import {
   type OutboundHttpResponse,
 } from "@iishko/shared/outboundHttp";
 
-import { readIishkoDeviceToken } from "./iishkoSession.ts";
+import {
+  getIishkoSessionBaseUrl,
+  readIishkoDeviceToken,
+  resolveIishkoApiKey,
+} from "./iishkoSession.ts";
 import {
   IISHKO_API_KEY_ENV,
   IISHKO_CLIENT_HEADER,
@@ -53,7 +57,10 @@ export interface MediaRequestOptions {
   readonly request?: typeof outboundHttp.request | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly readDeviceToken?: (() => Promise<string | undefined> | string | undefined) | undefined;
+  readonly useGatewaySession?: boolean;
 }
+
+const QUEUED_STATUS = /^(?:queued|pending|processing|running|submitted|accepted|in_progress)$/u;
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -80,18 +87,28 @@ function environmentFor(
 async function resolveMediaProvider(
   settings: ServerSettings,
   instanceId: ProviderInstanceId,
-  readDeviceToken: () => Promise<string | undefined> | string | undefined,
+  options: MediaRequestOptions,
 ): Promise<MediaProviderContext | undefined> {
   const instance = settings.providerInstances[instanceId];
   if (!instance || instance.driver !== "pi" || !instance.enabled) return undefined;
   const environment = environmentFor(settings, instanceId);
   if (instanceId === "pi") {
-    const apiKey = environment[IISHKO_API_KEY_ENV]?.trim() || (await readDeviceToken());
+    const readDeviceToken = options.readDeviceToken ?? readIishkoDeviceToken;
+    const deviceToken = options.useGatewaySession ? await readDeviceToken() : undefined;
+    const apiKey = options.useGatewaySession
+      ? await resolveIishkoApiKey(environment, IISHKO_API_KEY_ENV, {
+          deviceToken,
+          request: options.request,
+        })
+      : environment[IISHKO_API_KEY_ENV]?.trim() || (await readDeviceToken());
     if (!apiKey) return undefined;
     return {
       instanceId,
       providerName: instance.displayName?.trim() || "ИИШКО",
-      baseUrl: resolveIishkoBaseUrl(environment),
+      baseUrl: resolveIishkoBaseUrl(
+        environment,
+        deviceToken && apiKey.startsWith("ids_") ? getIishkoSessionBaseUrl(deviceToken) : undefined,
+      ),
       apiKey,
       headers: {
         [IISHKO_CLIENT_HEADER]: iishkoClientHeaderValue(),
@@ -112,7 +129,7 @@ async function resolveMediaProvider(
 }
 
 export function classifyMediaModel(modelId: string): MediaGenerationKind | undefined {
-  if (/zvid|i2v|t2v|img2video|text2video|video|sora|kling|veo|vidu|pixverse/iu.test(modelId)) {
+  if (/zvid|i2v|t2v|v2v|video|sora|kling|veo|vidu|pixverse|happyhorse|wan2/iu.test(modelId)) {
     return "video";
   }
   if (/zimage|image|dall-?e|flux|seedream|imagen|diffusion|upscale/iu.test(modelId)) {
@@ -164,9 +181,13 @@ function mediaModelFromDto(
   const dto = record(value);
   const modelId = text(dto?.id);
   if (!modelId) return undefined;
-  const kind = classifyMediaModel(modelId);
-  if (!kind) return undefined;
   const architecture = record(dto?.architecture);
+  const outputModalities = architecture?.output_modalities ?? dto?.output_modalities;
+  const kind =
+    Array.isArray(outputModalities) && outputModalities.length > 0
+      ? (["video", "image", "audio"] as const).find((entry) => outputModalities.includes(entry))
+      : classifyMediaModel(modelId);
+  if (!kind) return undefined;
   const inputModalities = Array.isArray(architecture?.input_modalities)
     ? architecture.input_modalities
     : [];
@@ -267,6 +288,7 @@ async function requestMedia(
     readonly timeoutMs: number;
     readonly maxRequestBytes?: number;
     readonly maxResponseBytes?: number;
+    readonly maxRedirects?: number;
   },
 ): Promise<OutboundHttpResponse> {
   const request = options.request ?? outboundHttp.request.bind(outboundHttp);
@@ -287,7 +309,7 @@ async function requestMedia(
       timeoutMs: options.timeoutMs,
       maxRequestBytes: options.maxRequestBytes ?? 64 * 1024,
       maxResponseBytes: options.maxResponseBytes ?? 2 * 1024 * 1024,
-      maxRedirects: 2,
+      maxRedirects: options.maxRedirects ?? 2,
       maxConcurrent: 4,
       maxQueued: 50,
     },
@@ -318,14 +340,15 @@ export async function listMediaModels(
   settings: ServerSettings,
   options: MediaRequestOptions = {},
 ): Promise<MediaListModelsResult> {
-  const readDeviceToken = options.readDeviceToken ?? readIishkoDeviceToken;
   const instances = Object.entries(settings.providerInstances).filter(
     ([, instance]) => instance.driver === "pi" && instance.enabled,
   );
   const results = await Promise.all(
     instances.map(async ([instanceId]) => {
       const typedInstanceId = instanceId as ProviderInstanceId;
-      const provider = await resolveMediaProvider(settings, typedInstanceId, readDeviceToken);
+      const provider = await resolveMediaProvider(settings, typedInstanceId, options).catch(
+        () => undefined,
+      );
       if (!provider) {
         return {
           models: [],
@@ -468,14 +491,11 @@ function generationBody(input: MediaGenerateInput): string {
 export async function generateMedia(
   settings: ServerSettings,
   input: MediaGenerateInput,
-  options: MediaRequestOptions = {},
+  options: MediaRequestOptions & { readonly smoke?: boolean } = {},
 ): Promise<MediaGenerationResult> {
-  const provider = await resolveMediaProvider(
-    settings,
-    input.providerInstanceId,
-    options.readDeviceToken ?? readIishkoDeviceToken,
-  );
+  const provider = await resolveMediaProvider(settings, input.providerInstanceId, options);
   if (!provider) throw new Error("The selected media provider instance is unavailable.");
+  options.signal?.throwIfAborted();
   const createdAt = new Date().toISOString();
   try {
     const response = await requestMedia(provider, {
@@ -483,12 +503,39 @@ export async function generateMedia(
       path: MEDIA_PATHS[input.kind],
       method: "POST",
       body: generationBody(input),
-      timeoutMs: input.kind === "video" ? 600_000 : input.kind === "image" ? 180_000 : 60_000,
-      maxRequestBytes: 192 * 1024 * 1024,
-      maxResponseBytes: 64 * 1024 * 1024,
+      timeoutMs: options.smoke
+        ? 25_000
+        : input.kind === "video"
+          ? 600_000
+          : input.kind === "image"
+            ? 180_000
+            : 60_000,
+      ...(options.smoke ? { maxRedirects: 0 } : {}),
+      maxRequestBytes: options.smoke ? 8 * 1024 : 192 * 1024 * 1024,
+      maxResponseBytes: options.smoke ? 8 * 1024 * 1024 : 64 * 1024 * 1024,
     });
     if (response.status < 200 || response.status >= 300) throw providerError(response);
-    const parsed = parseMediaGeneration(responsePayload(response), input.kind);
+    const payload = responsePayload(response);
+    const root = record(payload);
+    const providerStatus = text(root?.status)?.toLowerCase();
+    if (
+      options.smoke &&
+      (root?.error || /^(?:failed|cancelled|canceled|error)$/u.test(providerStatus ?? ""))
+    ) {
+      throw new Error("Media smoke check failed.");
+    }
+    const parsed = parseMediaGeneration(payload, input.kind);
+    if (options.smoke && (response.status === 202 || QUEUED_STATUS.test(providerStatus ?? ""))) {
+      return {
+        providerInstanceId: input.providerInstanceId,
+        modelId: input.modelId,
+        kind: input.kind,
+        createdAt,
+        jobId: parsed.jobId,
+        status: "processing",
+        assets: [],
+      };
+    }
     return {
       providerInstanceId: input.providerInstanceId,
       modelId: input.modelId,
@@ -519,11 +566,7 @@ export async function getMediaGeneration(
   input: MediaGetGenerationInput,
   options: MediaRequestOptions = {},
 ): Promise<MediaGenerationResult> {
-  const provider = await resolveMediaProvider(
-    settings,
-    input.providerInstanceId,
-    options.readDeviceToken ?? readIishkoDeviceToken,
-  );
+  const provider = await resolveMediaProvider(settings, input.providerInstanceId, options);
   if (!provider) throw new Error("The selected media provider instance is unavailable.");
   const response = await requestMedia(provider, {
     ...options,
@@ -541,4 +584,41 @@ export async function getMediaGeneration(
     ...parsed,
     jobId: input.jobId,
   };
+}
+
+/** An exact-model, tool-free probe using the same account and HTTP boundary as media. */
+export async function probeOpenAiTextModel(
+  settings: ServerSettings,
+  instanceId: ProviderInstanceId,
+  modelId: string,
+  options: MediaRequestOptions = {},
+): Promise<"succeeded" | "queued" | "unconfirmed" | "unsupported"> {
+  const provider = await resolveMediaProvider(settings, instanceId, options);
+  if (!provider) return "unsupported";
+  options.signal?.throwIfAborted();
+  const response = await requestMedia(provider, {
+    ...options,
+    path: "chat/completions",
+    method: "POST",
+    body: JSON.stringify({
+      model: modelId,
+      messages: [{ role: "user", content: "Reply with the word OK." }],
+      max_tokens: 32,
+      stream: false,
+    }),
+    timeoutMs: 25_000,
+    maxRedirects: 0,
+  });
+  if (response.status === 202) return "queued";
+  if (response.status < 200 || response.status >= 300) throw providerError(response);
+  const payload = record(responsePayload(response));
+  if (!payload?.error && QUEUED_STATUS.test(text(payload?.status)?.toLowerCase() ?? ""))
+    return "queued";
+  const choice = Array.isArray(payload?.choices) ? record(payload.choices[0]) : undefined;
+  const returnedModel = text(payload?.model);
+  return !payload?.error &&
+    (!returnedModel || returnedModel === modelId) &&
+    text(record(choice?.message)?.content)?.toLowerCase().replace(/[.!]$/u, "") === "ok"
+    ? "succeeded"
+    : "unconfirmed";
 }

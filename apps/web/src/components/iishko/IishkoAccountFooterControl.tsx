@@ -31,7 +31,13 @@ import {
 import { openExternalLink } from "~/lib/linkChips";
 import { isMacPlatform } from "~/lib/utils";
 
-export function IishkoAccountFooterControl({ buttonClassName }: { buttonClassName?: string }) {
+export function IishkoAccountFooterControl({
+  buttonClassName,
+  inIsland = false,
+}: {
+  buttonClassName?: string;
+  inIsland?: boolean;
+}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const status = useIishkoAccountStatus().data;
@@ -55,6 +61,7 @@ export function IishkoAccountFooterControl({ buttonClassName }: { buttonClassNam
     <Menu>
       <SidebarIconButton
         render={<MenuTrigger />}
+        data-testid="iishko-profile-trigger"
         icon={UserIcon}
         iconClassName="size-5"
         label={title}
@@ -75,10 +82,11 @@ export function IishkoAccountFooterControl({ buttonClassName }: { buttonClassNam
         ) : undefined}
       </SidebarIconButton>
       <ComposerPickerMenuPopup
-        side="right"
+        side={inIsland ? "bottom" : "right"}
         align="end"
-        sideOffset={12}
-        className="w-64 min-w-64 max-w-[calc(100vw-2rem)]"
+        sideOffset={inIsland ? 24 : 12}
+        positionerClassName={inIsland ? "z-[310]" : undefined}
+        className="w-64 min-w-0 max-w-[calc(100vw-2rem)]"
       >
         <MenuGroup>
           <div className="flex flex-col gap-0.5 px-2 py-1.5">

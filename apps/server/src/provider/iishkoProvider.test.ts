@@ -27,7 +27,7 @@ import {
   resolveIishkoBaseUrl,
   resolveOpenAiCompatibleProviderConfig,
 } from "./iishkoProvider.ts";
-import { findModelInRegistry } from "./Layers/PiAdapter.ts";
+import { findModelInRegistry, toPiProviderModelDescriptor } from "./Layers/PiAdapter.ts";
 import { importTestPiPackage } from "./testing/piSdkFixture.ts";
 
 const GATEWAY_MODELS = {
@@ -124,6 +124,13 @@ describe("parseIishkoModels", () => {
     expect(models.find((model) => model.id === "text-only")?.input).toEqual(["text"]);
     expect(models.find((model) => model.id === "vision-flag")?.input).toEqual(["text", "image"]);
     expect(models.find((model) => model.id === "no-vision-flag")?.input).toEqual(["text"]);
+    const descriptors = models.map((model) => toPiProviderModelDescriptor(model, () => "Gateway"));
+    expect(descriptors.map((model) => [model?.name, model?.supportsImageInput])).toEqual([
+      ["no-vision-flag", false],
+      ["numes/deepseek-v4.1-flash", undefined],
+      ["text-only", false],
+      ["vision-flag", true],
+    ]);
   });
 
   it("rejects a payload without a model list", () => {
@@ -295,7 +302,14 @@ describe("OpenAI-compatible provider accounts", () => {
   });
 
   it("registers discovered models under the isolated custom provider id", async () => {
-    const request = vi.fn(async (_input: OutboundHttpRequest) => response(200, GATEWAY_MODELS));
+    const request = vi.fn(async (_input: OutboundHttpRequest) =>
+      response(200, {
+        data: [
+          ...GATEWAY_MODELS.data,
+          { id: "opaque", architecture: { input_modalities: ["image"] } },
+        ],
+      }),
+    );
     const modelRuntime = await runtime();
     await refreshPiOpenAiCompatibleModels(modelRuntime, importTestPiPackage, {
       instanceId: "pi_work",
@@ -326,6 +340,18 @@ describe("OpenAI-compatible provider accounts", () => {
     expect(
       findModelInRegistry(registry, "openai-compatible-pi_work/deepseek-v4-flash")?.input,
     ).toEqual(["text", "image"]);
+    expect(
+      toPiProviderModelDescriptor(
+        registry.find("openai-compatible-pi_work", "deepseek-v4-flash")!,
+        () => "Work models",
+      )?.supportsImageInput,
+    ).toBeUndefined();
+    expect(
+      toPiProviderModelDescriptor(
+        registry.find("openai-compatible-pi_work", "opaque")!,
+        () => "Work models",
+      )?.supportsImageInput,
+    ).toBe(true);
     expect(modelRuntime.getModels("iishko")).toEqual([]);
   });
 

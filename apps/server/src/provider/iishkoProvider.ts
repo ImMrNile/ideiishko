@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import type { Model } from "@earendil-works/pi-ai";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   OPENAI_COMPATIBLE_API_KEY_ENV,
@@ -48,6 +48,22 @@ export function iishkoClientHeaderValue(env: Readonly<NodeJS.ProcessEnv> = proce
 }
 
 export const IISHKO_DEFAULT_MODEL_ID = "deepseek-v4-flash";
+const OPENAI_COMPATIBLE_PROVIDER_PREFIX = "openai-compatible-";
+
+type GatewayModel = Model<"openai-completions"> & { readonly catalogImageInput?: boolean };
+
+export function getPiCatalogImageInput(model: Model<Api>): boolean | undefined {
+  // These adapters can enable image input as a runtime fallback. That is not
+  // evidence for a Vision badge, including when reading older cached catalogs.
+  if (
+    model.provider === IISHKO_PROVIDER_ID ||
+    model.provider.startsWith(OPENAI_COMPATIBLE_PROVIDER_PREFIX)
+  ) {
+    const declared = "catalogImageInput" in model ? model.catalogImageInput : undefined;
+    return typeof declared === "boolean" ? declared : undefined;
+  }
+  return Array.isArray(model.input) ? model.input.includes("image") : undefined;
+}
 export const IISHKO_PREFERRED_MODEL_IDS: ReadonlyArray<string> = [
   "claude-sonnet-5",
   "claude-opus-5-5",
@@ -246,10 +262,10 @@ export function parseIishkoModels(
   payload: unknown,
   baseUrl: string = IISHKO_DEFAULT_BASE_URL,
   options: { readonly defaultVision?: boolean | undefined } = {},
-): Model<"openai-completions">[] {
+): GatewayModel[] {
   const data = record(payload)?.data;
   if (!Array.isArray(data)) throw new Error("Invalid IISHKO model list.");
-  const models = new Map<string, Model<"openai-completions">>();
+  const models = new Map<string, GatewayModel>();
   for (const value of data) {
     const dto = record(value);
     const id = dto?.id;
@@ -264,11 +280,12 @@ export function parseIishkoModels(
     const architecture = record(dto?.architecture);
     const modalityLists = [architecture?.input_modalities, dto?.input_modalities, dto?.modalities];
     const declaredModalities = modalityLists.find(
-      (modalities): modalities is unknown[] => Array.isArray(modalities) && modalities.length > 0,
+      (modalities): modalities is string[] =>
+        Array.isArray(modalities) && modalities.every((entry) => typeof entry === "string"),
     );
     const capabilities = record(dto?.capabilities);
     const declaredVision = capabilities?.vision ?? dto?.vision;
-    const supportsImages = declaredModalities
+    const catalogImageInput = declaredModalities
       ? declaredModalities.includes("image")
       : typeof declaredVision === "boolean"
         ? declaredVision
@@ -276,7 +293,9 @@ export function parseIishkoModels(
               ["vision", "image", "images", "image_url", "input_image"].includes(parameter),
             )
           ? true
-          : (options.defaultVision ?? /^(?:claude|gpt|gemini)/iu.test(id));
+          : undefined;
+    const supportsImages =
+      catalogImageInput ?? options.defaultVision ?? /^(?:claude|gpt|gemini)/iu.test(id);
     models.set(id, {
       id,
       name: id,
@@ -285,6 +304,7 @@ export function parseIishkoModels(
       baseUrl,
       reasoning,
       input: supportsImages ? ["text", "image"] : ["text"],
+      ...(catalogImageInput !== undefined ? { catalogImageInput } : {}),
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow:
         positiveInteger(dto?.context_length) ??
@@ -532,7 +552,7 @@ export function resolveOpenAiCompatibleProviderConfig(
   const baseUrl = parseOpenAiCompatibleBaseUrl(environment[OPENAI_COMPATIBLE_BASE_URL_ENV]);
   if (!apiKey || !baseUrl || !/^[A-Za-z][A-Za-z0-9_-]*$/u.test(instanceId)) return undefined;
   return {
-    providerId: `openai-compatible-${instanceId}`,
+    providerId: `${OPENAI_COMPATIBLE_PROVIDER_PREFIX}${instanceId}`,
     providerName: environment[OPENAI_COMPATIBLE_PROVIDER_NAME_ENV]?.trim() || instanceId,
     baseUrl,
     apiKey,

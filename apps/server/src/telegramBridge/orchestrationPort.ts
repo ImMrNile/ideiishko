@@ -21,7 +21,10 @@ import {
 
 import type { TelegramOrchestrationPort } from "./bridge.ts";
 
-export interface TelegramPortDeps {
+export interface TelegramPortDeps extends Pick<
+  TelegramOrchestrationPort,
+  "listModels" | "checkModel"
+> {
   readonly dispatch: (command: OrchestrationCommand) => Promise<unknown>;
   readonly getShell: () => Promise<{
     readonly projects: ReadonlyArray<{ id: string; title: string; kind?: string | undefined }>;
@@ -46,20 +49,20 @@ export interface TelegramPortDeps {
       | undefined;
   } | null>;
   readonly readSettings: () => Promise<ServerSettings>;
-  readonly listModelIds: () => Promise<ReadonlyArray<string>>;
 }
 
 const id = <T>(make: (value: string) => T) => make(randomUUID());
 const nowIso = () => new Date().toISOString();
 
 export function makeTelegramOrchestrationPort(deps: TelegramPortDeps): TelegramOrchestrationPort {
-  const defaultSelection = async (model: string | null): Promise<ModelSelection> => {
+  const defaultSelection = async (selection: ModelSelection | null): Promise<ModelSelection> => {
+    if (selection) return selection;
     const settings = await deps.readSettings();
     const stored = settings.newThreadDefaults.modelSelectionByProvider.pi;
     return {
       provider: "pi",
       instanceId: "pi",
-      model: model ?? stored?.model ?? "iishko/deepseek-v4-flash",
+      model: stored?.model ?? "iishko/deepseek-v4-flash",
     } as ModelSelection;
   };
 
@@ -74,8 +77,8 @@ export function makeTelegramOrchestrationPort(deps: TelegramPortDeps): TelegramO
         .toSorted((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))
         .slice(0, limit)
         .map((thread) => ({ id: thread.id, title: thread.title, projectId: thread.projectId })),
-    listModels: async () =>
-      (await deps.listModelIds()).map((model) => ({ slug: `iishko/${model}`, label: model })),
+    listModels: deps.listModels,
+    checkModel: deps.checkModel,
     createThread: async ({ projectId, title, model }) => {
       const shell = await deps.getShell();
       const targetProject =

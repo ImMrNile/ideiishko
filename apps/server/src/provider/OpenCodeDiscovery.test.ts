@@ -506,6 +506,7 @@ describe("flattenOpenCodeModels", () => {
       {
         slug: "openai/gpt-5",
         name: "GPT-5",
+        supportsImageInput: true,
         upstreamProviderId: "openai",
         upstreamProviderName: "OpenAI",
         contextWindowOptions: [{ value: "128k", label: "128K", isDefault: true }],
@@ -514,6 +515,7 @@ describe("flattenOpenCodeModels", () => {
       {
         slug: "opencode/nemotron-3-super-free",
         name: "Nemotron 3 Super Free",
+        supportsImageInput: true,
         upstreamProviderId: "opencode",
         upstreamProviderName: "OpenCode",
         contextWindowOptions: [{ value: "128k", label: "128K", isDefault: true }],
@@ -576,6 +578,7 @@ describe("flattenOpenCodeModels", () => {
     expect(models).toEqual([
       {
         slug: "openai/gpt-5.4",
+        supportsImageInput: true,
         name: "GPT-5.4",
         upstreamProviderId: "openai",
         upstreamProviderName: "OpenAI",
@@ -707,6 +710,7 @@ describe("flattenOpenCodeModels", () => {
       {
         slug: "opencode-go/muse-spark-1.3-contributor",
         name: "Muse Spark 1.3 Contributor",
+        supportsImageInput: true,
         upstreamProviderId: "opencode-go",
         upstreamProviderName: "OpenCode Go",
         contextWindowOptions: [{ value: "128k", label: "128K", isDefault: true }],
@@ -748,6 +752,7 @@ describe("flattenOpenCodeModels", () => {
     expect(models).toEqual([
       {
         slug: "openai/gpt-5.4",
+        supportsImageInput: true,
         name: "GPT-5.4",
         upstreamProviderId: "openai",
         upstreamProviderName: "OpenAI",

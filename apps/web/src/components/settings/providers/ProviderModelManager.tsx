@@ -2,7 +2,7 @@
 // Purpose: Inline discovered coding/media model management for each provider instance.
 // Layer: Settings provider catalog UI
 
-import type { ProviderInstanceId } from "@iishko/contracts";
+import type { MediaModelDescriptor, ProviderInstanceId } from "@iishko/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
@@ -15,6 +15,7 @@ import {
   patchInstanceDisabledModels,
 } from "~/lib/providerModelVisibility";
 import { ChevronDownIcon, RefreshCwIcon } from "~/lib/icons";
+import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
 import { Button } from "~/components/ui/button";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 
@@ -40,39 +41,64 @@ function ModelCheckbox({
 
 export function ProviderModelManager({ settings, updateSettings }: AppSettingsBinding) {
   const { t } = useTranslation();
-  const instances = useMemo(() => getProviderInstanceOptions(settings), [settings]);
-  const [expandedInstanceId, setExpandedInstanceId] = useState<ProviderInstanceId | null>(
-    instances[0]?.instanceId ?? null,
+  const instances = useMemo(
+    () => getProviderInstanceOptions(settings).filter((instance) => instance.enabled),
+    [settings],
   );
-  const [latencyByInstance, setLatencyByInstance] = useState<Partial<Record<string, number>>>({});
+  const [expandedInstanceId, setExpandedInstanceId] = useState<ProviderInstanceId | null>();
+  const [refreshing, setRefreshing] = useState(false);
   const [errorByInstance, setErrorByInstance] = useState<Partial<Record<string, string>>>({});
-  const { runtimeModelsByProviderInstance, refreshModels } = useProviderModelCatalog({
-    selectedProvider: "pi",
-    discoveryEnabled: true,
-  });
+  const serverConfigQuery = useQuery(serverConfigQueryOptions());
+  const { runtimeModelsByProviderInstance, instanceModelDiscovery, refreshModels } =
+    useProviderModelCatalog({
+      selectedProvider: "pi",
+      discoveryEnabled: true,
+      cwd: serverConfigQuery.data?.cwd ?? null,
+      observeInstanceDiscovery: true,
+    });
   const mediaQuery = useQuery({
     queryKey: ["provider-media-model-catalog"],
     queryFn: () => ensureNativeApi().media.listModels({}),
     staleTime: 30_000,
   });
-  const mediaModels = mediaQuery.data?.models ?? [];
+  const mediaModelsByInstance = new Map<ProviderInstanceId, MediaModelDescriptor[]>();
+  for (const model of mediaQuery.data?.models ?? []) {
+    const models = mediaModelsByInstance.get(model.providerInstanceId);
+    if (models) models.push(model);
+    else mediaModelsByInstance.set(model.providerInstanceId, [model]);
+  }
+  const rows = instances.flatMap((instance) => {
+    const codingModels = runtimeModelsByProviderInstance[instance.instanceId] ?? [];
+    const mediaModels = mediaModelsByInstance.get(instance.instanceId) ?? [];
+    const total = codingModels.length + mediaModels.length;
+    return total > 0 ? [{ instance, codingModels, mediaModels, total }] : [];
+  });
+  const openInstanceId =
+    expandedInstanceId === undefined ? rows[0]?.instance.instanceId : expandedInstanceId;
 
-  const measureLatency = async (instanceId: ProviderInstanceId) => {
-    const instance = instances.find((candidate) => candidate.instanceId === instanceId);
-    if (!instance) return;
-    const started = performance.now();
+  const refreshCatalogs = async (instanceId?: ProviderInstanceId) => {
+    if (refreshing) return;
+    setRefreshing(true);
+    const targets = instances.filter(
+      (instance) => !instanceId || instance.instanceId === instanceId,
+    );
     try {
-      await refreshModels(instance.provider, instanceId, "now");
-      setLatencyByInstance((current) => ({
-        ...current,
-        [instanceId]: Math.round(performance.now() - started),
-      }));
-      setErrorByInstance((current) => ({ ...current, [instanceId]: "" }));
-    } catch (error) {
-      setErrorByInstance((current) => ({
-        ...current,
-        [instanceId]: error instanceof Error ? error.message : String(error),
-      }));
+      await Promise.all([
+        ...targets.map(async (instance) => {
+          let detail: string | undefined;
+          try {
+            await refreshModels(instance.provider, instance.instanceId, "now");
+          } catch (error) {
+            detail = error instanceof Error ? error.message : String(error);
+          }
+          setErrorByInstance((current) => ({ ...current, [instance.instanceId]: detail }));
+        }),
+        ...(!instanceId || targets.some((instance) => instance.provider === "pi")
+          ? [mediaQuery.refetch({ cancelRefetch: false })]
+          : []),
+      ]);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -83,9 +109,7 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
     }
     const disabled = new Set<string>([
       ...(runtimeModelsByProviderInstance[instanceId]?.map((model) => model.slug) ?? []),
-      ...mediaModels
-        .filter((model) => model.providerInstanceId === instanceId)
-        .map((model) => model.modelId),
+      ...(mediaModelsByInstance.get(instanceId)?.map((model) => model.modelId) ?? []),
     ]);
     updateSettings(patchInstanceDisabledModels(settings, instanceId, disabled));
   };
@@ -106,32 +130,51 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
         <Button
           size="sm"
           variant="outline"
-          onClick={() =>
-            void instances.reduce(
-              (promise, instance) => promise.then(() => measureLatency(instance.instanceId)),
-              Promise.resolve(),
-            )
-          }
+          onClick={() => void refreshCatalogs()}
+          disabled={refreshing}
         >
           <RefreshCwIcon aria-hidden />
-          {t("settings:measureLatencies")}
+          {t("settings:refreshModelCatalogs")}
         </Button>
       </div>
 
-      {instances.map((instance) => {
-        const expanded = expandedInstanceId === instance.instanceId;
+      {mediaQuery.isError ? (
+        <p role="alert" className="text-ui-sm text-destructive">
+          {mediaQuery.error.message}
+        </p>
+      ) : null}
+      {instances.flatMap((instance) => {
+        const errors = [
+          errorByInstance[instance.instanceId] ??
+            instanceModelDiscovery?.errors[instance.instanceId],
+          ...(mediaQuery.data?.errors ?? [])
+            .filter((error) => error.providerInstanceId === instance.instanceId)
+            .map((error) => error.message),
+        ].filter(Boolean);
+        return errors.length > 0
+          ? [
+              <p key={instance.instanceId} role="alert" className="text-ui-sm text-destructive">
+                {instance.label}: {errors.join(" ")}
+              </p>,
+            ]
+          : [];
+      })}
+      {rows.length === 0 ? (
+        <p role="status" className="text-ui-sm text-muted-foreground">
+          {t(
+            refreshing || instanceModelDiscovery?.isFetching || mediaQuery.isFetching
+              ? "settings:refreshingModelCatalogs"
+              : "settings:noDiscoveredModels",
+          )}
+        </p>
+      ) : null}
+
+      {rows.map(({ instance, codingModels, mediaModels, total }) => {
+        const expanded = openInstanceId === instance.instanceId;
         const disabled = disabledModelIdsForInstance(settings, instance.instanceId);
-        const codingModels = runtimeModelsByProviderInstance[instance.instanceId] ?? [];
-        const imageModels = mediaModels.filter(
-          (model) => model.providerInstanceId === instance.instanceId && model.kind === "image",
-        );
-        const videoModels = mediaModels.filter(
-          (model) => model.providerInstanceId === instance.instanceId && model.kind === "video",
-        );
-        const total = codingModels.length + imageModels.length + videoModels.length;
-        const enabled = Math.max(0, total - disabled.size);
-        const latency = latencyByInstance[instance.instanceId];
-        const error = errorByInstance[instance.instanceId];
+        const enabled =
+          codingModels.filter((model) => !disabled.has(model.slug)).length +
+          mediaModels.filter((model) => !disabled.has(model.modelId)).length;
 
         return (
           <section key={instance.instanceId} className="rounded-xl border border-border bg-card/30">
@@ -153,18 +196,11 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
                   {enabled}/{total}
                 </span>
               </button>
-              {latency !== undefined ? (
-                <span
-                  className="text-ui-xs text-muted-foreground"
-                  title={t("settings:catalogLatency")}
-                >
-                  {latency} ms
-                </span>
-              ) : null}
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => void measureLatency(instance.instanceId)}
+                onClick={() => void refreshCatalogs(instance.instanceId)}
+                disabled={refreshing}
               >
                 {t("settings:refreshModels")}
               </Button>
@@ -185,17 +221,6 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
             </div>
             <DisclosureRegion open={expanded}>
               <div className="flex flex-col gap-3 border-t border-border px-3 py-3">
-                {error ? (
-                  <p role="alert" className="text-ui-sm text-destructive">
-                    {error}
-                  </p>
-                ) : null}
-                {total === 0 ? (
-                  <p className="text-ui-sm text-muted-foreground">
-                    {t("settings:noDiscoveredModels")}
-                  </p>
-                ) : null}
-
                 {codingModels.length > 0 ? (
                   <div>
                     <h4 className="mb-2 text-ui-xs font-semibold text-muted-foreground">
@@ -204,10 +229,6 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
                     <div className="flex flex-col gap-1.5">
                       {codingModels.map((model) => {
                         const checked = !disabled.has(model.slug);
-                        const vision =
-                          /claude|gpt|gemini|kimi|glm|qwen|deepseek|llama|vision|\bvl\b/iu.test(
-                            model.slug,
-                          );
                         return (
                           <label
                             key={model.slug}
@@ -224,9 +245,9 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
                             <code className="hidden truncate text-ui-xs text-muted-foreground sm:inline">
                               {model.slug}
                             </code>
-                            {vision ? (
+                            {model.supportsImageInput === true ? (
                               <span className="rounded-full border border-border px-1.5 text-ui-xs">
-                                Vision
+                                {t("settings:modelVision")}
                               </span>
                             ) : null}
                           </label>
@@ -238,11 +259,13 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
 
                 {(
                   [
-                    [t("settings:modelsImageGeneration"), imageModels],
-                    [t("settings:modelsVideoGeneration"), videoModels],
-                  ] as const
-                ).map(([title, models]) =>
-                  models.length > 0 ? (
+                    ["image", t("settings:modelsImageGeneration")],
+                    ["video", t("settings:modelsVideoGeneration")],
+                    ["audio", t("settings:modelsAudioGeneration")],
+                  ] satisfies ReadonlyArray<readonly [MediaModelDescriptor["kind"], string]>
+                ).map(([kind, title]) => {
+                  const models = mediaModels.filter((model) => model.kind === kind);
+                  return models.length > 0 ? (
                     <div key={title}>
                       <h4 className="mb-2 text-ui-xs font-semibold text-muted-foreground">
                         {title}
@@ -261,17 +284,12 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
                             <span className="min-w-0 flex-1 truncate text-foreground">
                               {model.name}
                             </span>
-                            {model.tokensPerSecond != null ? (
-                              <span className="text-ui-xs text-muted-foreground">
-                                {model.tokensPerSecond} TPS
-                              </span>
-                            ) : null}
                           </label>
                         ))}
                       </div>
                     </div>
-                  ) : null,
-                )}
+                  ) : null;
+                })}
               </div>
             </DisclosureRegion>
           </section>

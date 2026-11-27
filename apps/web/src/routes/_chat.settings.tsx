@@ -255,9 +255,9 @@ function SettingsRouteView() {
             <SidebarHeaderNavigationControls />
           </div>
         </div>
-        <div className="flex h-full min-h-0 min-w-0">
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           {!sidebarOpen ? (
-            <aside className="hidden h-full w-60 shrink-0 overflow-y-auto border-r border-border lg:block xl:w-72">
+            <aside className="hidden min-h-0 w-60 shrink-0 overflow-hidden border-r border-border lg:block xl:w-72">
               <SettingsSidebarNav
                 activeSection={activeSection}
                 onSelectSection={(section, options) =>
@@ -266,9 +266,13 @@ function SettingsRouteView() {
               />
             </aside>
           ) : null}
-          <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-            <div ref={contentScrollRef} className="flex-1 overflow-y-auto">
-              <div className="mx-auto w-full max-w-[990px] px-4 py-8 sm:px-6">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div
+              ref={contentScrollRef}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain"
+              data-settings-scroll="content"
+            >
+              <div className="mx-auto w-full max-w-[990px] px-4 pt-8 pb-16 sm:px-6">
                 <label className="mb-6 flex flex-col gap-2 text-ui-sm font-medium lg:hidden">
                   {t("settings:settings_sections")}
                   <select

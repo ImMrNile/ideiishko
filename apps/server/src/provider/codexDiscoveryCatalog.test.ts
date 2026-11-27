@@ -8,6 +8,22 @@ import {
 } from "./codexDiscoveryCatalog.ts";
 
 describe("Codex discovery catalog", () => {
+  it("reports image input only from declared modalities", () => {
+    expect(
+      parseCodexModelListResponse({
+        data: [
+          { id: "opaque", inputModalities: ["text", "image"] },
+          { id: "gpt-text", input_modalities: ["text"] },
+          { id: "gpt-vision" },
+        ],
+      }),
+    ).toEqual([
+      { slug: "opaque", name: "opaque", supportsImageInput: true },
+      { slug: "gpt-text", name: "gpt-text", supportsImageInput: false },
+      { slug: "gpt-vision", name: "gpt-vision" },
+    ]);
+  });
+
   it("uses the account's modern speed tiers before the deprecated list", () => {
     expect(
       parseCodexModelListResponse({

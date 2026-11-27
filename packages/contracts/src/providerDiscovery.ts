@@ -328,6 +328,8 @@ export const ProviderModelDescriptor = Schema.Struct({
   description: Schema.optional(TrimmedNonEmptyString),
   upstreamProviderId: Schema.optional(TrimmedNonEmptyString),
   upstreamProviderName: Schema.optional(TrimmedNonEmptyString),
+  /** Declared image input support; omitted when discovery cannot confirm it. */
+  supportsImageInput: Schema.optional(Schema.Boolean),
   optionDescriptors: Schema.optional(Schema.Array(ProviderOptionDescriptor)),
   // Codex model/list results are normalized here so the web app can consume both
   // the legacy string array and Remodex-style reasoning objects uniformly.

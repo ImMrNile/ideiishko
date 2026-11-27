@@ -64,6 +64,10 @@ export interface ProviderModelCatalog {
   runtimeModelsByProviderInstance: Partial<
     Record<ProviderInstanceId, ReadonlyArray<ProviderModelDescriptor>>
   >;
+  instanceModelDiscovery?: {
+    isFetching: boolean;
+    errors: Partial<Record<ProviderInstanceId, string>>;
+  };
   /** The runtime descriptor matching `selectedProvider` + its selected-model hint. */
   selectedRuntimeModel: ProviderModelDescriptor | undefined;
   /** Runtime-discovered agents/modes for the selected provider (opencode/claude/codex). */
@@ -159,6 +163,8 @@ export function useProviderModelCatalog(input: {
    * visible-provider list from settings.
    */
   prefetchProviders?: ReadonlyArray<ProviderKind> | undefined;
+  /** Catalog management needs status for enabled accounts, not just the selected provider. */
+  observeInstanceDiscovery?: boolean;
   /** Preserve eager Claude/Codex agent discovery on surfaces that already prefetch both. */
   agentDiscoveryPolicy?: "selected" | "eager-core";
 }): ProviderModelCatalog {
@@ -206,7 +212,36 @@ export function useProviderModelCatalog(input: {
   // default instance, so that is the only instance discovery must warm.
   const effectiveSelectedInstanceId = (selectedProviderInstanceId?.trim() ||
     selectedProvider) as ProviderInstanceId;
-  const instanceModelData = useQueries({
+  const observeInstanceDiscovery = input.observeInstanceDiscovery === true;
+  const combineInstanceQueries = useCallback(
+    (
+      results: ReadonlyArray<{
+        data: ProviderListModelsResult | undefined;
+        error: Error | null;
+        isFetching: boolean;
+      }>,
+    ) => ({
+      data: selectQueryData(results),
+      ...(observeInstanceDiscovery
+        ? {
+            status: {
+              isFetching: results.some(
+                (result, index) => providerInstances[index]?.enabled && result.isFetching,
+              ),
+              errors: Object.fromEntries(
+                results.flatMap((result, index) => {
+                  const instance = providerInstances[index];
+                  const error = modelDiscoveryError(result.data?.error, result.error);
+                  return instance?.enabled && error ? [[instance.instanceId, error]] : [];
+                }),
+              ),
+            },
+          }
+        : {}),
+    }),
+    [observeInstanceDiscovery, providerInstances],
+  );
+  const { data: instanceModelData, status: instanceModelDiscovery } = useQueries({
     queries: providerInstances.map((instance) =>
       modelQueryOptionsForProviderInstance({
         settings,
@@ -215,14 +250,16 @@ export function useProviderModelCatalog(input: {
         cwd: discoveryCwd,
         // Keep the closed picker scoped to the active account. Enabling every
         // instance would fan model discovery out across all configured accounts.
-        enabled: discoveryEnabled || effectiveSelectedInstanceId === instance.instanceId,
+        enabled:
+          (!observeInstanceDiscovery || instance.enabled) &&
+          (discoveryEnabled || effectiveSelectedInstanceId === instance.instanceId),
       }),
     ),
-    // Only the data is read. `useQueries` otherwise returns a new array on every render,
+    // Most surfaces read only the data. `useQueries` otherwise returns a new array on every render,
     // which rebuilt every instance's model options (and re-rendered the model picker) on
     // every keystroke and streamed token; the combined result keeps its identity while
     // the data is unchanged.
-    combine: selectQueryData,
+    combine: combineInstanceQueries,
   });
   const dynamicModelsByProviderInstance = useMemo(() => {
     const byInstance: Partial<Record<ProviderInstanceId, ProviderListModelsResult>> = {};
@@ -266,6 +303,7 @@ export function useProviderModelCatalog(input: {
     if (serverSettings?.providers[provider]?.enabled === false) {
       return false;
     }
+    if (observeInstanceDiscovery) return false;
     if (provider === selectedProvider) {
       return true;
     }
@@ -820,6 +858,7 @@ export function useProviderModelCatalog(input: {
       loadingModelProviders,
       runtimeModelsByProvider,
       runtimeModelsByProviderInstance,
+      ...(instanceModelDiscovery ? { instanceModelDiscovery } : {}),
       selectedRuntimeModel,
       selectedRuntimeAgents,
       selectedProviderModelsLoading,
@@ -830,6 +869,7 @@ export function useProviderModelCatalog(input: {
       refreshModels,
       customModelsByProvider,
       discoveryErrorsByProvider,
+      instanceModelDiscovery,
       loadingModelProviders,
       modelOptionsByProvider,
       modelOptionsByProviderInstance,

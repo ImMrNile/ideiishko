@@ -2,15 +2,30 @@ import "../../index.css";
 
 import { useState } from "react";
 import { page, userEvent } from "vitest/browser";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render } from "vitest-browser-react";
+import type { MediaListModelsResult, ProviderListModelsResult } from "@iishko/contracts";
+
+const catalog = vi.hoisted(() => ({
+  coding: {} as Record<string, ProviderListModelsResult["models"]>,
+  media: undefined as MediaListModelsResult | undefined,
+  refreshModels: vi.fn(async (_provider: string, _instance: string, _refresh: string) => {}),
+  refetchMedia: vi.fn(async () => {}),
+}));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQuery: () => ({ data: { cwd: "/tmp" } }),
+  useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+    queryKey[0] === "provider-media-model-catalog"
+      ? { data: catalog.media, refetch: catalog.refetchMedia }
+      : { data: { cwd: "/tmp" } },
 }));
 vi.mock("~/hooks/useProviderModelCatalog", () => ({
-  useProviderModelCatalog: () => ({ modelOptionsByProviderInstance: {} }),
+  useProviderModelCatalog: () => ({
+    modelOptionsByProviderInstance: {},
+    runtimeModelsByProviderInstance: catalog.coding,
+    refreshModels: catalog.refreshModels,
+  }),
 }));
 
 import { AppSettingsSchema, type AppSettings } from "~/appSettings";
@@ -18,8 +33,8 @@ import { ModelsSettingsPanel } from "./ModelsSettingsPanel";
 
 const defaults = AppSettingsSchema.makeUnsafe({});
 
-function Harness() {
-  const [settings, setSettings] = useState(defaults);
+function Harness({ initialSettings = defaults }: { initialSettings?: AppSettings }) {
+  const [settings, setSettings] = useState(initialSettings);
   return (
     <div className="p-4">
       <ModelsSettingsPanel
@@ -36,6 +51,92 @@ function Harness() {
 }
 
 afterEach(cleanup);
+beforeEach(() => {
+  catalog.coding = {};
+  catalog.media = undefined;
+  catalog.refreshModels.mockReset();
+  catalog.refetchMedia.mockReset();
+});
+
+it("shows discovered coding and media models in Models and badges only declared image input", async () => {
+  catalog.coding = {
+    codex: [
+      { slug: "opaque-id", name: "Image-capable model", supportsImageInput: true },
+      { slug: "gpt-vision", name: "Unknown capabilities" },
+      { slug: "gemini-text", name: "Text-only model", supportsImageInput: false },
+    ],
+  };
+  catalog.media = {
+    models: [
+      {
+        providerInstanceId: "codex",
+        providerName: "Codex",
+        modelId: "audio-model",
+        name: "Audio model",
+        kind: "audio",
+        status: "listed",
+        acceptsImages: false,
+        acceptsVideo: false,
+        tokensPerSecond: 42,
+      },
+    ],
+    errors: [],
+  };
+  await render(
+    <Harness
+      initialSettings={{
+        ...defaults,
+        providerInstances: {
+          codex: { driver: "codex", enabled: true, config: { disabledModels: ["retired-model"] } },
+        },
+      }}
+    />,
+  );
+  await expect.element(page.getByRole("heading", { name: "Discovered models" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Codex 4/4" }))
+    .toHaveAttribute("aria-expanded", "true");
+  for (const name of [
+    "Image-capable model",
+    "Unknown capabilities",
+    "Text-only model",
+    "Audio model",
+  ]) {
+    await expect.element(page.getByRole("checkbox", { name: `Codex: ${name}` })).toBeChecked();
+  }
+  const vision = page.getByText("Vision", { exact: true });
+  expect(vision.elements()).toHaveLength(1);
+  expect(vision.element().closest("label")?.textContent).toContain("Image-capable model");
+  expect(document.body.textContent).not.toContain("42 TPS");
+  await page.getByRole("checkbox", { name: "Codex: Audio model" }).click();
+  await expect.element(page.getByRole("button", { name: "Codex 3/4" })).toBeVisible();
+});
+
+it("keeps catalog refresh available for empty enabled accounts and shows models when they arrive", async () => {
+  const settings: AppSettings = {
+    ...defaults,
+    disabledProviders: defaults.providerOrder.filter((provider) => provider !== "pi"),
+    providerInstances: { pi: { driver: "pi", enabled: true, displayName: "Test Pi" } },
+  };
+  const props = { settings, defaults, updateSettings: vi.fn(), resetEpoch: 0, active: true };
+  catalog.refreshModels.mockRejectedValueOnce(new Error("Coding catalog unavailable."));
+  await render(<ModelsSettingsPanel {...props} />);
+  const refresh = page.getByRole("button", { name: "Refresh model catalogs" });
+  expect(page.getByRole("button", { name: /0\/0/ }).elements()).toHaveLength(0);
+  await expect.element(page.getByRole("status")).toHaveTextContent("No models discovered yet");
+  await refresh.click();
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Coding catalog unavailable.");
+  expect(catalog.refreshModels).toHaveBeenCalledExactlyOnceWith("pi", "pi", "now");
+  expect(catalog.refetchMedia).toHaveBeenCalledTimes(1);
+  catalog.refreshModels.mockImplementationOnce(async () => {
+    catalog.coding = { pi: [{ slug: "upstream/model", name: "Discovered on retry" }] };
+  });
+  await refresh.click();
+  await expect
+    .element(page.getByRole("checkbox", { name: "Test Pi: Discovered on retry" }))
+    .toBeVisible();
+  expect(page.getByRole("alert").elements()).toHaveLength(0);
+});
 
 it("switches descriptions, saves custom text, preserves it across styles, and resets the row", async () => {
   await page.viewport(1280, 800);

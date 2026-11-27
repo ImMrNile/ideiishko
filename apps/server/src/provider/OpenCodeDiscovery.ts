@@ -34,6 +34,7 @@ export interface OpenCodeModelInventory {
           readonly options?: Record<string, unknown>;
           readonly capabilities?: {
             readonly reasoning?: boolean;
+            readonly input?: { readonly image?: boolean };
           };
           readonly limit?: {
             readonly context?: number;
@@ -390,6 +391,7 @@ function toOpenCodeModelDescriptor(input: {
   }
 
   const upstreamProviderName = input.provider.name.trim();
+  const supportsImageInput = input.model?.capabilities?.input?.image;
   const contextSupport =
     input.cliModel?.contextWindowOptions && input.cliModel.contextWindowOptions.length > 0
       ? {
@@ -422,6 +424,7 @@ function toOpenCodeModelDescriptor(input: {
     name,
     upstreamProviderId: input.provider.id,
     ...(upstreamProviderName.length > 0 ? { upstreamProviderName } : {}),
+    ...(typeof supportsImageInput === "boolean" ? { supportsImageInput } : {}),
     ...(reasoningSupport.descriptors.length > 0
       ? { supportedReasoningEfforts: reasoningSupport.descriptors }
       : {}),

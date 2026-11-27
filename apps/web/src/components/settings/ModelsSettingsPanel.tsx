@@ -48,6 +48,7 @@ import { SettingsRow, SettingsSection, SettingsSelectPopup } from "./SettingsPan
 import { BooleanSettingRow } from "./BooleanSettingRow";
 import { DebouncedSettingTextarea } from "./DebouncedSettingTextInput";
 import { useTranslation } from "~/i18n";
+import { ProviderModelManager } from "./providers/ProviderModelManager";
 
 const SOURCE_CONTROL_WRITING_OPTIONS: readonly {
   value: SourceControlWritingStyle;
@@ -316,6 +317,14 @@ export function ModelsSettingsPanel({
 
   return (
     <div className="space-y-6">
+      <SettingsSection title="settings:discoveredModels">
+        <ProviderModelManager
+          settings={settings}
+          defaults={defaults}
+          updateSettings={updateSettings}
+        />
+      </SettingsSection>
+
       <SettingsSection title="settings:models_generationDefaults">
         <SettingsRow
           id="setting-source-control-writing-style"

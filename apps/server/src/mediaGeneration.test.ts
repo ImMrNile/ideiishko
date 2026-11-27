@@ -19,6 +19,7 @@ import {
   listMediaModels,
   parseMediaGeneration,
   parseMediaModels,
+  probeOpenAiTextModel,
 } from "./mediaGeneration.ts";
 
 const INSTANCE_ID = "pi_media" as ProviderInstanceId;
@@ -162,6 +163,58 @@ describe("media model discovery", () => {
 });
 
 describe("media generation", () => {
+  it("bounds smoke submission and never treats a queued preview as completed", async () => {
+    const request = vi.fn(async (_input: OutboundHttpRequest) =>
+      response(202, {
+        id: "video-job",
+        status: "queued",
+        url: "https://cdn.example.test/preview.mp4",
+      }),
+    );
+    const result = await generateMedia(
+      settings(),
+      {
+        providerInstanceId: INSTANCE_ID,
+        modelId: "zvid-wan",
+        kind: "video",
+        prompt: "Blue circle",
+        attachments: [],
+        durationSeconds: 5,
+      },
+      { request, smoke: true },
+    );
+    expect(result).toMatchObject({ status: "processing", assets: [], jobId: "video-job" });
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0]?.[0].policy).toMatchObject({ maxRedirects: 0, timeoutMs: 25_000 });
+  });
+
+  it.each([
+    [200, { model: "target", choices: [{ message: { content: "OK" } }] }, "succeeded"],
+    [200, { model: "fallback", choices: [{ message: { content: "OK" } }] }, "unconfirmed"],
+    [200, { choices: [{ message: { content: "" } }] }, "unconfirmed"],
+    [200, { status: "queued", choices: [{ message: { content: "OK" } }] }, "queued"],
+    [202, {}, "queued"],
+  ])(
+    "checks exact text response without tools or redirects (HTTP %i)",
+    async (status, body, outcome) => {
+      const request = vi.fn(async (_input: OutboundHttpRequest) => response(status, body));
+      await expect(
+        probeOpenAiTextModel(settings(), INSTANCE_ID, "target", { request }),
+      ).resolves.toBe(outcome);
+      expect(request).toHaveBeenCalledOnce();
+      const input = request.mock.calls[0]![0];
+      expect(input.url).toBe(`${PROVIDER.baseUrl}/chat/completions`);
+      expect(new Headers(input.headers).get("authorization")).toBe("Bearer test-secret");
+      expect(input.policy).toMatchObject({ maxRedirects: 0, timeoutMs: 25_000 });
+      expect(JSON.parse(String(input.body))).toEqual({
+        model: "target",
+        max_tokens: 32,
+        stream: false,
+        messages: [{ role: "user", content: "Reply with the word OK." }],
+      });
+    },
+  );
+
   it("parses OpenAI image data and preserves attachments in the request", async () => {
     const request = vi.fn(async (_input: OutboundHttpRequest) =>
       response(200, {

@@ -73,6 +73,7 @@ import { ServerConfig } from "../../config.ts";
 import { refreshIishkoSessionOnce } from "../../iishkoSession.ts";
 import {
   IISHKO_PROVIDER_ID,
+  getPiCatalogImageInput,
   isIishkoUnauthorizedError,
   mapIishkoGatewayError,
   pickIishkoFallbackModelId,
@@ -818,11 +819,13 @@ export function toPiProviderModelDescriptor(
 
   const slug = `${provider}/${modelId}`;
   const supportedThinkingOptions = getPiSupportedThinkingOptions(model);
+  const supportsImageInput = getPiCatalogImageInput(model);
   return {
     slug,
     name: trimToUndefined(model.name) ?? slug,
     upstreamProviderId: provider,
     upstreamProviderName: trimToUndefined(getProviderDisplayName(model.provider)) ?? provider,
+    ...(supportsImageInput !== undefined ? { supportsImageInput } : {}),
     ...(supportedThinkingOptions.length > 0
       ? {
           supportedReasoningEfforts: supportedThinkingOptions.map((option) => ({

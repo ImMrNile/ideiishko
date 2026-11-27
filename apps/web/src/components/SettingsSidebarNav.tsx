@@ -129,7 +129,10 @@ export function SettingsSidebarNav(props: {
   };
 
   return (
-    <div className="h-full overflow-y-auto px-1.5 py-1.5 pb-10 [scrollbar-width:thin]">
+    <div
+      className="h-full min-h-0 overflow-y-auto overscroll-y-contain px-2 pt-2 pb-12 [scrollbar-width:thin]"
+      data-settings-scroll="navigation"
+    >
       <div className="mb-3 px-1">
         <SearchInput
           shape="capsule"

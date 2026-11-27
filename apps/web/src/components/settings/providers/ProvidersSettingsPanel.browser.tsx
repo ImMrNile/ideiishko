@@ -35,6 +35,9 @@ vi.mock("~/hooks/useProviderStatusesForLocalConfig", () => ({
 vi.mock("~/hooks/useProviderStatusRefresh", () => ({
   useRefreshProviderStatusesNow: () => harness.refresh,
 }));
+vi.mock("~/hooks/useProviderModelCatalog", () => ({
+  useProviderModelCatalog: () => ({ runtimeModelsByProviderInstance: {} }),
+}));
 
 import { AppSettingsSchema, type AppSettings } from "~/appSettings";
 import { ProvidersSettingsPanel } from "./ProvidersSettingsPanel";

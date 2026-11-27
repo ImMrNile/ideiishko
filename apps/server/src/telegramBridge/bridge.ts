@@ -12,14 +12,22 @@ import { join } from "node:path";
 
 import {
   TELEGRAM_BRIDGE_ERROR_CODES,
+  ModelSelection,
   type TelegramBridgeActionInput,
   type TelegramBridgeStatus,
   WsRpcError,
 } from "@iishko/contracts";
+import { Schema } from "effect";
 import type { outboundHttp } from "@iishko/shared/outboundHttp";
 
-import { escapeTelegramHtml, renderTelegramHtml, splitTelegramText } from "./format.ts";
+import {
+  escapeTelegramHtml,
+  renderTelegramHtml,
+  splitTelegramText,
+  TELEGRAM_MESSAGE_LIMIT,
+} from "./format.ts";
 import { makeTelegramApi, type TelegramApi } from "./telegramApi.ts";
+import type { TelegramCatalog, TelegramModel, TelegramCheckResult } from "./models.ts";
 
 export interface TelegramThreadSnapshot {
   readonly assistantText: string;
@@ -36,16 +44,17 @@ export interface TelegramOrchestrationPort {
   readonly listThreads: (
     limit: number,
   ) => Promise<ReadonlyArray<{ id: string; title: string; projectId: string }>>;
-  readonly listModels: () => Promise<ReadonlyArray<{ slug: string; label: string }>>;
+  readonly listModels: (signal: AbortSignal) => Promise<TelegramCatalog>;
+  readonly checkModel: (model: TelegramModel, signal: AbortSignal) => Promise<TelegramCheckResult>;
   readonly createThread: (input: {
     readonly projectId: string | null;
     readonly title: string;
-    readonly model: string | null;
+    readonly model: ModelSelection | null;
   }) => Promise<string>;
   readonly startTurn: (input: {
     readonly threadId: string;
     readonly text: string;
-    readonly model: string | null;
+    readonly model: ModelSelection | null;
   }) => Promise<void>;
   readonly interrupt: (threadId: string) => Promise<void>;
   readonly respondApproval: (input: {
@@ -75,7 +84,7 @@ export interface TelegramBridgeDeps {
 interface OwnerContext {
   projectId: string | null;
   threadId: string | null;
-  model: string | null;
+  model: ModelSelection | null;
 }
 
 interface PersistedState {
@@ -97,11 +106,35 @@ export interface TelegramBridge {
 
 const PRIVATE_BOT = "Это приватный бот";
 const WORKING = "⏳ Работаю…";
+const MODEL_KINDS = ["text", "image", "video"] as const;
+const MODEL_LABELS = { text: "Текст", image: "Изображения", video: "Видео" };
+const singleLine = (value: string) => value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
+const PAGE_SIZE = 8;
+const CATALOG_TTL_MS = 10 * 60_000;
+const CHECK_TIMEOUT_MS = 30_000;
+const CHECK_COOLDOWN_MS = 30_000;
+const CHECK_MESSAGES: Record<TelegramCheckResult, string> = {
+  succeeded: "Успешно: получен ожидаемый результат.",
+  queued: "Запрос принят в очередь или обрабатывается. Успех не подтверждён.",
+  unconfirmed: "Ожидаемый результат не получен. Успех не подтверждён.",
+  unsupported:
+    "Для этой модели нет безопасной проверки без запуска агента или дополнительных входных данных.",
+  unknown: "Статус неизвестен. Запрос мог быть принят или оплачен. Автоповтора нет.",
+  failed: "Проверка завершилась ошибкой. Автоповтора нет.",
+};
+const decodeSelection = Schema.decodeUnknownOption(ModelSelection);
+function readSelection(value: unknown): ModelSelection | null {
+  const decoded = decodeSelection(
+    typeof value === "string" ? { provider: "pi", instanceId: "pi", model: value } : value,
+  );
+  return decoded._tag === "Some" ? decoded.value : null;
+}
 const HELP = [
   "/new — новый чат",
   "/projects — выбрать проект",
   "/threads — последние чаты",
-  "/model — выбрать модель",
+  "/models [text|image|video] — каталог; /model — выбрать модель чата",
+  "/smoke <код> confirm — проверить одну модель (может расходовать квоту)",
   "/stop — остановить ответ",
   "/status — текущее состояние",
   "/help — эта справка",
@@ -111,6 +144,8 @@ const COMMANDS = [
   { command: "projects", description: "Выбрать проект" },
   { command: "threads", description: "Последние чаты" },
   { command: "model", description: "Выбрать модель" },
+  { command: "models", description: "Каталог текстовых, графических и видеомоделей" },
+  { command: "smoke", description: "Проверить одну модель с подтверждением" },
   { command: "stop", description: "Остановить ответ" },
   { command: "status", description: "Текущее состояние" },
   { command: "help", description: "Справка" },
@@ -147,6 +182,9 @@ export function makeTelegramBridge(deps: TelegramBridgeDeps): TelegramBridge {
   let abort: AbortController | null = null;
   let loop: Promise<void> | null = null;
   const running = new Map<string, AbortController>();
+  let catalog: (TelegramCatalog & { id: string; expiresAt: number }) | undefined;
+  let activeCheck: AbortController | undefined;
+  let nextCheckAt = 0;
   const sentApprovals = new Set<string>();
   const approvalThreads = new Map<string, string>();
   let bindFailures = 0;
@@ -186,7 +224,7 @@ export function makeTelegramBridge(deps: TelegramBridgeDeps): TelegramBridge {
           owner: {
             projectId: typeof owner?.projectId === "string" ? owner.projectId : null,
             threadId: typeof owner?.threadId === "string" ? owner.threadId : null,
-            model: typeof owner?.model === "string" ? owner.model : null,
+            model: readSelection(owner?.model),
           },
         };
       }
@@ -358,7 +396,7 @@ export function makeTelegramBridge(deps: TelegramBridgeDeps): TelegramBridge {
   });
 
   const statusText = async (): Promise<string> => {
-    const model = state.owner.model ?? "по умолчанию";
+    const model = state.owner.model?.model ?? "по умолчанию";
     const threads = await deps.port.listThreads(50).catch(() => []);
     const thread = state.owner.threadId
       ? (threads.find((candidate) => candidate.id === state.owner.threadId)?.title ?? "текущий чат")
@@ -369,7 +407,140 @@ export function makeTelegramBridge(deps: TelegramBridgeDeps): TelegramBridge {
     return `Проект: ${project}\nЧат: ${thread}\nМодель: ${model}\nСостояние: ${busy}`;
   };
 
-  const handleCommand = async (api: TelegramApi, chatId: number, command: string) => {
+  const showCatalog = async (
+    api: TelegramApi,
+    chatId: number,
+    snapshot: NonNullable<typeof catalog>,
+    kind: TelegramModel["kind"],
+    page: number,
+  ) => {
+    const models = snapshot.models.flatMap((model, index) =>
+      model.kind === kind ? [{ model, index }] : [],
+    );
+    const pages = Math.max(1, Math.ceil(models.length / PAGE_SIZE));
+    if (page < 0 || page >= pages) return;
+    const rows = models.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+    const navigation = MODEL_KINDS.map((entry) => ({
+      text: MODEL_LABELS[entry],
+      callback_data: `mc:${snapshot.id}:${entry}:0`,
+    }));
+    const pagination = [page - 1, page + 1]
+      .filter((index) => index >= 0 && index < pages)
+      .map((index) => ({
+        text: index < page ? "Назад" : "Далее",
+        callback_data: `mc:${snapshot.id}:${kind}:${index}`,
+      }));
+    const selections = rows.flatMap(({ model, index }) =>
+      model.kind === "text"
+        ? [
+            [
+              {
+                text: `Выбрать ${index + 1}: ${Array.from(singleLine(model.label)).slice(0, 48).join("")}`,
+                callback_data: `ms:${snapshot.id}:${index + 1}`,
+              },
+            ],
+          ]
+        : [],
+    );
+    const text = [
+      `${MODEL_LABELS[kind]}: ${models.length} | Страница ${page + 1}/${pages}`,
+      "Наличие в каталоге не означает успешную проверку.",
+      ...(snapshot.incomplete
+        ? ["Часть каталогов недоступна или использует резервные данные."]
+        : []),
+      ...rows.map(
+        ({ model, index }) =>
+          `${snapshot.id}-${index + 1} | ${singleLine(model.instanceId)} | ${singleLine(model.modelId)}${model.checkable ? "" : " | без проверки"}`,
+      ),
+      ...(rows.length === 0 ? ["Модели не найдены."] : []),
+      "/smoke <код> confirm — платная проверка одной модели.",
+    ];
+    const chunks: string[] = [];
+    let chunk = "";
+    for (const line of text) {
+      for (const part of line.match(/.{1,2000}/gu) ?? []) {
+        if (chunk.length + part.length + 1 > TELEGRAM_MESSAGE_LIMIT) {
+          chunks.push(chunk);
+          chunk = "";
+        }
+        chunk = chunk ? `${chunk}\n${part}` : part;
+      }
+    }
+    if (chunk) chunks.push(chunk);
+    for (const [index, chunk] of chunks.entries()) {
+      if (catalog !== snapshot || state.ownerId !== chatId) return;
+      await api.call("sendMessage", {
+        chat_id: chatId,
+        text: chunk,
+        link_preview_options: { is_disabled: true },
+        ...(index === chunks.length - 1
+          ? {
+              reply_markup: {
+                inline_keyboard: [
+                  ...selections,
+                  navigation,
+                  ...(pagination.length ? [pagination] : []),
+                ],
+              },
+            }
+          : {}),
+      });
+    }
+  };
+
+  const startCheck = async (api: TelegramApi, chatId: number, args: string) => {
+    if (state.ownerId !== chatId || !abort || abort.signal.aborted) return;
+    const match = /^([a-f0-9]{12})-([1-9]\d*)\s+confirm$/u.exec(args);
+    const snapshot = catalog;
+    const model =
+      match && snapshot && snapshot.id === match[1] && snapshot.expiresAt > now()
+        ? snapshot.models[Number(match[2]) - 1]
+        : undefined;
+    if (!match || !model) {
+      await send(
+        api,
+        chatId,
+        "Выберите код из текущего /models. Команда: /smoke <код> confirm. Проверка может расходовать квоту.",
+      );
+      return;
+    }
+    if (!model.checkable) {
+      await send(api, chatId, CHECK_MESSAGES.unsupported);
+      return;
+    }
+    if (activeCheck || now() < nextCheckAt) {
+      await send(api, chatId, "Доступна только одна проверка за раз, не чаще раза в 30 секунд.");
+      return;
+    }
+    const controller = new AbortController();
+    activeCheck = controller;
+    nextCheckAt = now() + CHECK_COOLDOWN_MS;
+    const ownerId = state.ownerId;
+    const timeout = AbortSignal.timeout(CHECK_TIMEOUT_MS);
+    const signal = AbortSignal.any([controller.signal, timeout]);
+    const started = performance.now();
+    void (async () => {
+      let result: TelegramCheckResult;
+      try {
+        result = await deps.port.checkModel(model, signal);
+      } catch {
+        result = "failed";
+      }
+      if (!controller.signal.aborted && state.ownerId === ownerId) {
+        await send(
+          api,
+          chatId,
+          `Проверка ${match[1]}-${match[2]}: ${CHECK_MESSAGES[timeout.aborted ? "unknown" : result]} Время проверки: ${Math.round(performance.now() - started)} мс.`,
+        );
+      }
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        activeCheck = undefined;
+      });
+  };
+
+  const handleCommand = async (api: TelegramApi, chatId: number, command: string, args: string) => {
     switch (command) {
       case "help":
       case "start":
@@ -404,16 +575,38 @@ export function makeTelegramBridge(deps: TelegramBridgeDeps): TelegramBridge {
         );
         return;
       }
-      case "model": {
-        const models = await deps.port.listModels();
-        await send(
-          api,
-          chatId,
-          models.length > 0 ? "Выберите модель:" : "Модели недоступны.",
-          models.length > 0
-            ? keyboard(models.slice(0, 12).map((m) => ({ text: m.label, data: `md:${m.slug}` })))
-            : {},
-        );
+      case "model":
+      case "models": {
+        const kind = MODEL_KINDS.find((entry) => entry === (args || "text"));
+        if (!kind) {
+          await send(api, chatId, "/models [text|image|video]");
+          return;
+        }
+        if (!catalog || catalog.expiresAt <= now()) {
+          try {
+            const ownerId = state.ownerId;
+            const signal = AbortSignal.any([
+              AbortSignal.timeout(CHECK_TIMEOUT_MS),
+              ...(abort ? [abort.signal] : []),
+            ]);
+            const result = await deps.port.listModels(signal);
+            if (state.ownerId !== ownerId || abort?.signal.aborted || !abort) return;
+            catalog = {
+              ...result,
+              id: randomBytes(6).toString("hex"),
+              expiresAt: now() + CATALOG_TTL_MS,
+            };
+          } catch {
+            if (state.ownerId === chatId && abort)
+              await send(api, chatId, "Каталог моделей недоступен.");
+            return;
+          }
+        }
+        await showCatalog(api, chatId, catalog, kind, 0);
+        return;
+      }
+      case "smoke": {
+        await startCheck(api, chatId, args);
         return;
       }
       case "stop": {
@@ -436,7 +629,8 @@ export function makeTelegramBridge(deps: TelegramBridgeDeps): TelegramBridge {
   const handleCallback = async (api: TelegramApi, query: Json) => {
     const data = typeof query.data === "string" ? query.data : "";
     const id = typeof query.id === "string" ? query.id : "";
-    const chatId = rec(rec(query.message)?.chat)?.id;
+    const chat = rec(rec(query.message)?.chat);
+    const chatId = chat?.id;
     let answer = "";
     if (data.startsWith("ap:")) {
       const [, flag, ...rest] = data.split(":");
@@ -468,10 +662,30 @@ export function makeTelegramBridge(deps: TelegramBridgeDeps): TelegramBridge {
       state.owner.threadId = data.slice(3);
       await save();
       answer = "Чат выбран";
-    } else if (data.startsWith("md:")) {
-      state.owner.model = data.slice(3);
-      await save();
-      answer = "Модель выбрана";
+    } else if (data.startsWith("mc:") || data.startsWith("ms:")) {
+      const [action, reference, value, rawPage] = data.split(":");
+      const snapshot = catalog;
+      if (chat?.type !== "private" || chatId !== state.ownerId) {
+        await api.call("answerCallbackQuery", { callback_query_id: id });
+        return;
+      }
+      if (!snapshot || snapshot.id !== reference || snapshot.expiresAt <= now()) {
+        answer = "Каталог устарел. Откройте /models снова.";
+      } else if (action === "mc") {
+        const kind = MODEL_KINDS.find((entry) => entry === value);
+        await api.call("answerCallbackQuery", { callback_query_id: id });
+        if (kind && typeof chatId === "number" && /^\d+$/u.test(rawPage ?? "")) {
+          await showCatalog(api, chatId, snapshot, kind, Number(rawPage));
+        }
+        return;
+      } else {
+        const model = snapshot.models[Number(value) - 1];
+        if (model?.kind === "text") {
+          state.owner.model = model.selection;
+          await save();
+          answer = "Модель выбрана";
+        }
+      }
     }
     await api.call("answerCallbackQuery", {
       callback_query_id: id,
@@ -533,8 +747,14 @@ export function makeTelegramBridge(deps: TelegramBridgeDeps): TelegramBridge {
       return;
     }
     lastActivityAt = now();
-    const command = /^\/(\w+)(?:@\w+)?(?:\s|$)/u.exec(text)?.[1]?.toLowerCase();
-    if (command) await handleCommand(api, chatId, command);
+    const command = /^\/(\w+)(?:@\w+)?(?:\s|$)/u.exec(text);
+    if (command?.[1])
+      await handleCommand(
+        api,
+        chatId,
+        command[1].toLowerCase(),
+        text.slice(command[0].length).trim(),
+      );
     else if (text.trim()) {
       if (state.owner.threadId && running.has(state.owner.threadId)) {
         await send(api, chatId, "Уже работаю над предыдущим сообщением. /stop — остановить.");
@@ -599,6 +819,7 @@ export function makeTelegramBridge(deps: TelegramBridgeDeps): TelegramBridge {
       }
       backoff = 1000;
       for (const update of result.result ?? []) {
+        if (signal.aborted) return;
         if (typeof update.update_id === "number") offset = update.update_id + 1;
         try {
           await handleUpdate(api, update);
@@ -610,6 +831,8 @@ export function makeTelegramBridge(deps: TelegramBridgeDeps): TelegramBridge {
   };
 
   const stop = async () => {
+    catalog = undefined;
+    activeCheck?.abort();
     sentApprovals.clear();
     approvalThreads.clear();
     abort?.abort();
@@ -690,6 +913,8 @@ export function makeTelegramBridge(deps: TelegramBridgeDeps): TelegramBridge {
         await save();
         await start();
       } else if (input.action === "newBindCode") {
+        catalog = undefined;
+        activeCheck?.abort();
         state.ownerId = null;
         state.ownerName = null;
         issueBindCode();

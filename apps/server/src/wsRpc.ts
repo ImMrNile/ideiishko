@@ -286,18 +286,9 @@ import { startAgentCall } from "./agentCalls";
 import { listTelegramAccountMessages } from "./telegramAccount";
 import { makeIishkoAccountRpcHandlers } from "./wsIishkoAccountRpc";
 import { makeTelegramBridge } from "./telegramBridge/bridge";
+import { makeTelegramModelPort } from "./telegramBridge/models";
 import { makeTelegramOrchestrationPort } from "./telegramBridge/orchestrationPort";
 import { makeTelegramBridgeRpcHandlers } from "./wsTelegramRpc";
-import {
-  IISHKO_API_KEY_ENV,
-  loadIishkoModels,
-  resolveIishkoBaseUrl,
-} from "./provider/iishkoProvider";
-import {
-  getIishkoSessionBaseUrl,
-  readIishkoDeviceToken,
-  resolveIishkoApiKey,
-} from "./iishkoSession";
 import { makeHostsRpcHandlers } from "./wsHostsRpc";
 import {
   RemoteSessionRegistryService,
@@ -1373,6 +1364,23 @@ const makeWsRpcHandlersLayer = () =>
               .pipe(Effect.asVoid),
           ),
         port: makeTelegramOrchestrationPort({
+          ...makeTelegramModelPort({
+            readSettings: () => Effect.runPromise(serverSettings.getSettings),
+            discoverText: (input, signal) =>
+              Effect.runPromise(providerDiscoveryService.listModels(input), { signal }),
+            generateText: async (modelSelection, signal) => {
+              const result = await Effect.runPromise(
+                textGeneration.generateThreadTitle({
+                  cwd: config.chatWorkspaceRoot,
+                  message:
+                    "Create a title about a blue circle on a white background. Include the word Circle.",
+                  modelSelection,
+                }),
+                { signal },
+              );
+              return /\bcircle\b/iu.test(result.title);
+            },
+          }),
           dispatch: (command) => Effect.runPromise(orchestrationEngine.dispatch(command)),
           getShell: async () =>
             (await Effect.runPromise(projectionReadModelQuery.getShellSnapshot())) as never,
@@ -1383,24 +1391,6 @@ const makeWsRpcHandlersLayer = () =>
             return detail._tag === "Some" ? (detail.value as never) : null;
           },
           readSettings: () => Effect.runPromise(serverSettings.getSettings),
-          listModelIds: async () => {
-            const environment = await readTelegramEnvironment();
-            const key = await resolveIishkoApiKey(environment, IISHKO_API_KEY_ENV).catch(
-              () => undefined,
-            );
-            if (!key) return [];
-            const deviceToken = await readIishkoDeviceToken();
-            const models = await loadIishkoModels(key, {
-              baseUrl: resolveIishkoBaseUrl(
-                environment,
-                deviceToken && key.startsWith("ids_")
-                  ? getIishkoSessionBaseUrl(deviceToken)
-                  : undefined,
-              ),
-              cacheKey: deviceToken ? `device:${deviceToken}` : undefined,
-            }).catch(() => []);
-            return models.map((model) => model.id);
-          },
         }),
       });
       yield* Effect.promise(() => telegramBridge.start()).pipe(Effect.ignore);

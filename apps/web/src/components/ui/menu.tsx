@@ -75,6 +75,7 @@ function MenuPopupBase({
   side: sideProp,
   anchor,
   collisionAvoidance,
+  positionerClassName,
   ...props
 }: MenuPrimitive.Popup.Props & {
   align?: MenuPrimitive.Positioner.Props["align"];
@@ -86,6 +87,7 @@ function MenuPopupBase({
    *  a side-placed menu); pass `{ fallbackAxisSide: "end" }` for side-placed root menus so
    *  they drop below the anchor when neither side fits. */
   collisionAvoidance?: MenuPrimitive.Positioner.Props["collisionAvoidance"];
+  positionerClassName?: string | undefined;
   surface?: "default" | "composer";
   pickerSize?: "small" | "normal" | undefined;
 }) {
@@ -108,7 +110,11 @@ function MenuPopupBase({
         alignOffset={alignOffset}
         anchor={anchor}
         collisionAvoidance={collisionAvoidance}
-        className={cn("z-50 min-w-32", isComposerSurface ? undefined : className)}
+        className={cn(
+          "z-50 min-w-32",
+          isComposerSurface ? undefined : className,
+          positionerClassName,
+        )}
         data-slot="menu-positioner"
         side={side}
         sideOffset={sideOffset}

@@ -225,7 +225,10 @@ export function AppNavigationIsland({
             </button>
           ))}
           <div className="ml-1 flex shrink-0 items-center gap-1 border-l border-white/10 pl-1 [&_button]:text-white/70">
-            <IishkoAccountFooterControl buttonClassName="text-white/70 hover:bg-white/10 hover:text-white" />
+            <IishkoAccountFooterControl
+              inIsland
+              buttonClassName="text-white/70 hover:bg-white/10 hover:text-white"
+            />
           </div>
           <button
             type="button"

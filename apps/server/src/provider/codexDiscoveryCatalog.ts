@@ -405,12 +405,17 @@ export function parseCodexModelListResponse(response: unknown): ProviderListMode
         "fastServiceTier",
         "fast_service_tier",
       ]) ?? (fastSpeedTier ? true : undefined);
+    const inputModalities =
+      readArray(model, "inputModalities") ?? readArray(model, "input_modalities");
 
     seen.add(trimmedSlug);
     return [
       {
         slug: trimmedSlug,
         name: trimmedName,
+        ...(inputModalities && inputModalities.every((value) => typeof value === "string")
+          ? { supportsImageInput: inputModalities.includes("image") }
+          : {}),
         ...(supportedReasoningEfforts.length > 0 ? { supportedReasoningEfforts } : {}),
         ...(trimmedDefaultReasoningEffort &&
         supportedReasoningEfforts.some(

@@ -318,6 +318,39 @@ test("settings supports account creation and mobile section navigation", async (
   }
 });
 
+test("settings can scroll to the bottom and the profile menu clears the island", async () => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  const island = page.locator("[data-app-top-notch]");
+  await island.locator('[data-app-rail-item="settings"]').click();
+  const navigation = page.locator('[data-settings-scroll="navigation"]');
+  const advanced = navigation.getByRole("button", { name: /^(Advanced|Дополнительно)$/ });
+  await advanced.scrollIntoViewIfNeeded();
+  await advanced.click();
+  await expect.poll(() => page.url()).toContain("section=advanced");
+  await navigation.getByRole("button", { name: /^Telegram$/ }).click();
+
+  const content = page.locator('[data-settings-scroll="content"]');
+  await expect
+    .poll(() => content.evaluate((node) => node.scrollHeight - node.clientHeight))
+    .toBeGreaterThan(0);
+  const remaining = await content.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+    return node.scrollHeight - node.clientHeight - node.scrollTop;
+  });
+  expect(remaining).toBeLessThanOrEqual(1);
+
+  await island.getByTestId("iishko-profile-trigger").click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await expect
+    .poll(async () => {
+      const [islandBox, menuBox] = await Promise.all([island.boundingBox(), menu.boundingBox()]);
+      return islandBox && menuBox ? menuBox.y - (islandBox.y + islandBox.height) : -1;
+    })
+    .toBeGreaterThanOrEqual(10);
+  await page.keyboard.press("Escape");
+});
+
 test("Spaces is a distinct adaptive overview and New chat sits outside the composer card", async () => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.locator('[data-app-rail-item="home"]').click();
@@ -358,15 +391,8 @@ test("provider catalog and workspace settings sections are interactive", async (
     page.getByRole("heading", { name: /^(Discovered models|Обнаруженные модели)$/ }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /^(Measure latency|Измерить задержку)$/ }),
+    page.getByRole("button", { name: /^(Refresh model catalogs|Обновить каталоги моделей)$/ }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: /^(Enable all|Включить все)$/ }).first(),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: /^(Disable all|Отключить все)$/ }).first(),
-  ).toBeVisible();
-
   await page.getByRole("button", { name: /^(Search|Поиск)$/ }).click();
   await expect(
     page.getByText(/semantic project search|семантического поиска по проекту/).last(),
