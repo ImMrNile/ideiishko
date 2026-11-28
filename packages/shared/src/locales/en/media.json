@@ -1,4 +1,9 @@
 {
+  "workspaceWide": "Expand workspace",
+  "attachAssets": "Attach assets",
+  "workspaceGeneration": "Generate a new frame",
+  "generationTarget": "Generate for {{title}}",
+  "workspaceNormal": "Restore workspace width",
   "addMedia": "Add images or video",
   "assets": "Media library",
   "attachments": "Inputs for the model",
@@ -28,6 +33,7 @@
   "generate": "Generate",
   "generating": "Generating…",
   "generationFailed": "Generation failed. Check the provider status before trying again.",
+  "historyStorageFailed": "Studio history could not be saved or restored on this device.",
   "image": "Image",
   "importMedia": "Import media",
   "inputs": "Generate",

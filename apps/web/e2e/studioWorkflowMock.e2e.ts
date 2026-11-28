@@ -508,9 +508,17 @@ test("the workflow opens and every studio tab renders content", async () => {
 test("selects an image model, generates from the mock provider, and exposes the result", async () => {
   const panel = await openWorkflowPanel(page);
   await selectTab(page, "Воркфлоу");
+  const footer = panel.locator("[data-workflow-footer]");
+  const actions = footer.locator("[data-workflow-actions]");
+  const composer = footer.locator("[data-workflow-composer]");
+  await expect(actions.getByRole("button", { name: "Прикрепить ассеты" })).toBeVisible();
+  await expect(actions.getByRole("button", { name: "Изображение", exact: true })).toBeVisible();
+  await expect(actions.getByRole("button", { name: "Видео", exact: true })).toBeVisible();
+  await expect(composer.locator("#studio-prompt")).toBeVisible();
+  await expect(composer.getByRole("button", { name: GENERATE_BUTTON })).toBeVisible();
 
   // The model catalog came from the mock OpenAI-compatible server (proves media.listModels).
-  const modelTrigger = panel.getByRole("button", { name: new RegExp(MOCK_PROVIDER_NAME) });
+  const modelTrigger = composer.getByRole("button", { name: new RegExp(MOCK_PROVIDER_NAME) });
   await expect(modelTrigger).toBeVisible({ timeout: 30_000 });
   await modelTrigger.click();
   const modelItem = page.getByRole("menuitem", {
@@ -542,6 +550,21 @@ test("selects an image model, generates from the mock provider, and exposes the 
   const generatedImage = images.locator('img[src^="data:image/png"]').first();
   await expect(generatedImage).toBeVisible({ timeout: 30_000 });
   await expect(images.locator("img").first()).toHaveAttribute("src", /^data:image\/png;base64,/);
+
+  const assets = await selectTab(page, "Ассеты");
+  await expect(assets.locator('img[src^="data:image/png"]').first()).toBeVisible();
+  const queue = await selectTab(page, "Очередь генераций");
+  await expect(
+    queue.getByText("A calm blue square under soft studio light", { exact: true }),
+  ).toBeVisible();
+  const graph = await selectTab(page, "Воркфлоу");
+  await expect(
+    graph.getByTestId("workflow-canvas").locator('img[src^="data:image/png"]').first(),
+  ).toBeVisible();
+  await graph.getByRole("button", { name: "Расширить рабочую область" }).click();
+  const workspace = page.getByRole("dialog");
+  await expect(workspace.locator("[data-workflow-footer] #studio-prompt")).toBeVisible();
+  await workspace.getByRole("button", { name: "Вернуть обычную ширину" }).click();
 
   const qc = await selectTab(page, "QC");
   await expect(qc.locator(".text-green")).toHaveCount(4);

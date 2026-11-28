@@ -6,14 +6,47 @@ import {
   appendNodeVariant,
   connectNodes,
   createEmptyWorkflowGraphState,
+  getAssetPreviewKind,
+  getNodeSize,
   getParentAsset,
   mapDroppedFilesToAssets,
   removeNode,
+  resizeNode,
+  setNodePreviewPreset,
   setVariant,
   wouldCreateCycle,
 } from "./workflowGraphLogic";
 
 describe("workflowGraphLogic", () => {
+  it("falls back for old or invalid dimensions, bounds resize, and positions children beyond resized nodes", () => {
+    const original = addReference(createEmptyWorkflowGraphState(), { id: "ref", x: 40 });
+    expect(getNodeSize(original.nodes.ref!)).toEqual({ width: 296, height: undefined });
+    const resized = resizeNode(original, "ref", 500, 12);
+    expect(getNodeSize(resized.nodes.ref!)).toEqual({ width: 500, height: 224 });
+    expect(getNodeSize({ ...resized.nodes.ref!, width: Infinity })).toEqual({
+      width: 296,
+      height: 224,
+    });
+    expect(resizeNode(resized, "ref", NaN, Infinity)).toBe(resized);
+    expect(addChild(resized, "ref", { id: "child" }).nodes.child?.x).toBe(584);
+    expect(original.nodes.ref?.width).toBeUndefined();
+  });
+
+  it("restricts previews to supported media and stores a color preference without changing the parent asset", () => {
+    const original = addReference(createEmptyWorkflowGraphState(), {
+      id: "ref",
+      variants: [{ id: "v1", assetId: "image" }],
+    });
+    const withChild = addChild(original, "ref", { id: "child" });
+    const image = { url: "/photo.png?v=1" };
+    expect(getAssetPreviewKind(image)).toBe("image");
+    expect(getAssetPreviewKind({ url: "blob:clip", type: "video/mp4" })).toBe("video");
+    expect(getAssetPreviewKind({ url: "/photo.png", type: "text/plain" })).toBeNull();
+    expect(setNodePreviewPreset(withChild, "ref", "unknown")).toBe(withChild);
+    const filtered = setNodePreviewPreset(withChild, "ref", "mono");
+    expect(filtered.nodes.ref?.previewPreset).toBe("mono");
+    expect(getParentAsset(filtered, "child", { image })).toBe(image);
+  });
   it("rejects cycles", () => {
     let state = createEmptyWorkflowGraphState();
     state = addReference(state, { id: "r1", title: "Ref" });

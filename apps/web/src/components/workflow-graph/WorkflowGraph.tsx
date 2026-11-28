@@ -1,6 +1,7 @@
 import {
   useCallback,
-  useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,28 +10,40 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
-import { DownloadIcon, FileIcon, FolderIcon } from "~/lib/icons";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogPopup,
+  DialogTitle,
+  DialogTrigger,
+} from "~/components/ui/dialog";
+import { DownloadIcon, FileIcon, FolderIcon, Maximize2, Trash2, XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 
+import { applyLutFilter } from "../media-editor/mediaEditorLogic";
 import {
   addChild,
   addReference,
   connectNodes,
-  createEmptyWorkflowGraphState,
+  DEFAULT_NODE_WIDTH,
   defaultWorkflowGraphLabels,
   disconnectNode,
+  getAssetPreviewKind,
   getNodeAsset,
+  getNodeSize,
   getParentAsset,
   getSelectedVariant,
   mapDroppedFilesToAssets,
   moveNode,
   removeNode,
+  resizeNode,
+  setNodePreviewPreset,
   setVariant,
   updateNodePrompt,
   updateNodeTitle,
   wouldCreateCycle,
   type WorkflowAsset,
-  type WorkflowDropAsset,
   type WorkflowGraphLabels,
   type WorkflowGraphState,
   type WorkflowNode,
@@ -50,42 +63,42 @@ export interface WorkflowGraphProps {
   className?: string;
   selectedNodeId?: string | null;
   onSelectNodeId?: (id: string | null) => void;
+  expandedControls?: React.ReactNode;
+  onExpandedChange?: (expanded: boolean) => void;
 }
 
 interface DragState {
+  mode: "move" | "resize";
   nodeId: string;
   pointerId: number;
   startX: number;
   startY: number;
   originX: number;
   originY: number;
+  x: number;
+  y: number;
 }
 
 interface LinkState {
   fromNodeId: string;
+  pointerId: number;
   startX: number;
   startY: number;
   currentX: number;
   currentY: number;
 }
 
-interface SelectedPort {
-  nodeId: string;
-  port: "input" | "output";
-}
-
-const NODE_WIDTH = 296;
-const NODE_HEIGHT_EST = 360;
-const PORT_OFFSET_X = 14;
-const PORT_OFFSET_Y = 28;
+const NODE_HEIGHT_EST = 520;
+const PORT_OFFSET_Y = 24;
+const MIN_NODE_POSITION = 8;
 const DEFAULT_CANVAS_ARIA_LABEL = "Workflow canvas";
 
 function nodeCenterRight(node: WorkflowNode) {
-  return { x: node.x + NODE_WIDTH - PORT_OFFSET_X, y: node.y + PORT_OFFSET_Y };
+  return { x: node.x + getNodeSize(node).width - 1, y: node.y + PORT_OFFSET_Y };
 }
 
 function nodeCenterLeft(node: WorkflowNode) {
-  return { x: node.x + PORT_OFFSET_X, y: node.y + PORT_OFFSET_Y };
+  return { x: node.x + 1, y: node.y + PORT_OFFSET_Y };
 }
 
 function bezierPath(x1: number, y1: number, x2: number, y2: number): string {
@@ -113,6 +126,8 @@ export function WorkflowGraph({
   className,
   selectedNodeId: selectedNodeIdProp,
   onSelectNodeId,
+  expandedControls,
+  onExpandedChange,
 }: WorkflowGraphProps) {
   const labels = useMemo(
     () => ({ ...defaultWorkflowGraphLabels, ...labelOverrides }),
@@ -121,46 +136,82 @@ export function WorkflowGraph({
   const canvasAriaLabel = labelOverrides?.canvasAriaLabel ?? DEFAULT_CANVAS_ARIA_LABEL;
   const canvasRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const expandRef = useRef<HTMLButtonElement>(null);
+  const restoreExpandFocus = useRef(false);
+  const viewportPosition = useRef({ left: 0, top: 0 });
+  const presetHintId = useId();
+  const [expanded, setExpanded] = useState(false);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [link, setLink] = useState<LinkState | null>(null);
-  const [selectedPort, setSelectedPort] = useState<SelectedPort | null>(null);
+  const [outputNodeId, setOutputNodeId] = useState<string | null>(null);
   const [selectedNodeIdState, setSelectedNodeIdState] = useState<string | null>(null);
-  const selectedNodeId = selectedNodeIdProp ?? selectedNodeIdState;
+  const selectedNodeId =
+    selectedNodeIdProp === undefined ? selectedNodeIdState : selectedNodeIdProp;
   const setSelectedNodeId = useCallback(
     (id: string | null) => {
+      if (id === selectedNodeId) return;
       if (selectedNodeIdProp === undefined) setSelectedNodeIdState(id);
       onSelectNodeId?.(id);
     },
-    [onSelectNodeId, selectedNodeIdProp],
+    [onSelectNodeId, selectedNodeId, selectedNodeIdProp],
   );
 
-  useEffect(() => {
-    if (!selectedNodeId) return;
-    const node = value.nodes[selectedNodeId];
+  const lastSelection = useRef(selectedNodeId);
+  useLayoutEffect(() => {
+    if (lastSelection.current === selectedNodeId) return;
+    lastSelection.current = selectedNodeId;
+    const canvas = canvasRef.current;
+    if (!selectedNodeId || !canvas || canvas.contains(document.activeElement)) return;
+    canvas.querySelector(`[data-node-id="${CSS.escape(selectedNodeId)}"]`)?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, [selectedNodeId]);
+
+  const restoreScroll = useCallback((element: HTMLDivElement | null) => {
+    scrollRef.current = element;
+    if (element) element.scrollTo(viewportPosition.current);
+  }, []);
+
+  const changeExpanded = (open: boolean) => {
     const scroll = scrollRef.current;
-    if (!node || !scroll) return;
-    const left = Math.max(0, node.x - 24);
-    const top = Math.max(0, node.y - 24);
-    scroll.scrollTo({ left, top, behavior: "smooth" });
-  }, [selectedNodeId, value.nodes]);
+    if (scroll) viewportPosition.current = { left: scroll.scrollLeft, top: scroll.scrollTop };
+    setDrag(null);
+    setLink(null);
+    setOutputNodeId(null);
+    restoreExpandFocus.current = !open;
+    setExpanded(open);
+  };
+  useLayoutEffect(() => {
+    if (!expanded && restoreExpandFocus.current) {
+      restoreExpandFocus.current = false;
+      expandRef.current?.focus({ preventScroll: true });
+    }
+  }, [expanded]);
   const [announcement, setAnnouncement] = useState("");
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [isDropActive, setIsDropActive] = useState(false);
 
-  const nodes = useMemo(
-    () =>
-      value.nodeOrder
-        .map((id) => value.nodes[id])
-        .filter((node): node is WorkflowNode => Boolean(node)),
-    [value],
-  );
+  const nodes = useMemo(() => {
+    const list: WorkflowNode[] = [];
+    for (const id of value.nodeOrder) {
+      const node = value.nodes[id];
+      if (!node) continue;
+      if (drag?.nodeId !== id) list.push(node);
+      else if (drag.mode === "move") list.push({ ...node, x: drag.x, y: drag.y });
+      else list.push({ ...node, width: drag.x, height: drag.y });
+    }
+    return list;
+  }, [drag, value]);
+  const displayedNodes = new Map(nodes.map((node) => [node.id, node]));
 
   const bounds = useMemo(() => {
     let maxX = 960;
     let maxY = 560;
     for (const node of nodes) {
-      maxX = Math.max(maxX, node.x + NODE_WIDTH + 180);
-      maxY = Math.max(maxY, node.y + NODE_HEIGHT_EST + 120);
+      const size = getNodeSize(node);
+      maxX = Math.max(maxX, node.x + size.width + 180);
+      maxY = Math.max(maxY, node.y + (size.height ?? NODE_HEIGHT_EST) + 120);
     }
     return { width: maxX, height: maxY };
   }, [nodes]);
@@ -171,118 +222,89 @@ export function WorkflowGraph({
     return { x: clientX - rect.left, y: clientY - rect.top };
   }, []);
 
-  useEffect(() => {
-    if (!drag) return;
-    const handleMove = (event: PointerEvent) => {
-      if (event.pointerId !== drag.pointerId) return;
-      const point = getCanvasPoint(event.clientX, event.clientY);
-      onChange(
-        moveNode(
-          value,
-          drag.nodeId,
-          Math.max(8, drag.originX + (point.x - drag.startX)),
-          Math.max(8, drag.originY + (point.y - drag.startY)),
-        ),
-      );
-    };
-    const handleUp = (event: PointerEvent) => {
-      if (event.pointerId !== drag.pointerId) return;
-      setDrag(null);
-    };
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
-    window.addEventListener("pointercancel", handleUp);
-    return () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
-      window.removeEventListener("pointercancel", handleUp);
-    };
-  }, [drag, getCanvasPoint, onChange, value]);
+  function changeGraph(next: WorkflowGraphState) {
+    if (next !== value) onChange(next);
+  }
 
-  useEffect(() => {
-    if (!link) return;
-    const handleMove = (event: PointerEvent) => {
-      const point = getCanvasPoint(event.clientX, event.clientY);
-      setLink((current) =>
-        current ? { ...current, currentX: point.x, currentY: point.y } : current,
-      );
-    };
-    const handleUp = (event: PointerEvent) => {
-      const target = document.elementFromPoint(event.clientX, event.clientY);
-      const inputPort =
-        target instanceof Element ? target.closest<HTMLElement>("[data-input-node-id]") : null;
-      const outputPort =
-        target instanceof Element ? target.closest<HTMLElement>("[data-output-node-id]") : null;
-      const point = getCanvasPoint(event.clientX, event.clientY);
+  function geometryChange(mode: DragState["mode"], nodeId: string, x: number, y: number) {
+    return mode === "move"
+      ? moveNode(value, nodeId, Math.max(MIN_NODE_POSITION, x), Math.max(MIN_NODE_POSITION, y))
+      : resizeNode(value, nodeId, x, y);
+  }
 
-      setLink((current) => {
-        if (!current) return null;
-        if (inputPort?.dataset.inputNodeId) {
-          const childId = inputPort.dataset.inputNodeId;
-          if (childId !== current.fromNodeId) {
-            if (wouldCreateCycle(value, current.fromNodeId, childId)) {
-              setAnnouncement(labels.cycleError);
-            } else {
-              const next = connectNodes(value, current.fromNodeId, childId);
-              if (next !== value) onChange(next);
-            }
-          }
-        } else if (!outputPort) {
-          const next = addChild(value, current.fromNodeId, {
-            x: Math.max(8, point.x - NODE_WIDTH / 2),
-            y: Math.max(8, point.y - 24),
-          });
-          onChange(next);
-        }
+  function geometryHandlers(mode: DragState["mode"], node: WorkflowNode) {
+    function getOrigin(element: HTMLButtonElement) {
+      const size = getNodeSize(node);
+      const card = element.closest("article");
+      return mode === "move"
+        ? { x: node.x, y: node.y }
+        : { x: size.width, y: size.height ?? card?.offsetHeight ?? NODE_HEIGHT_EST };
+    }
+
+    function getUpdate(event: ReactPointerEvent<HTMLButtonElement>) {
+      if (drag?.nodeId !== node.id || drag.mode !== mode || drag.pointerId !== event.pointerId) {
         return null;
-      });
-    };
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setLink(null);
-    };
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
-    window.addEventListener("keydown", handleKey);
-    return () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
-      window.removeEventListener("keydown", handleKey);
-    };
-  }, [getCanvasPoint, labels.cycleError, link, onChange, value]);
-
-  const beginDrag = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>, node: WorkflowNode) => {
-      if (event.button !== 0) return;
+      }
       const point = getCanvasPoint(event.clientX, event.clientY);
-      setDrag({
-        nodeId: node.id,
-        pointerId: event.pointerId,
-        startX: point.x,
-        startY: point.y,
-        originX: node.x,
-        originY: node.y,
-      });
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-    },
-    [getCanvasPoint],
-  );
+      return {
+        ...drag,
+        x: drag.originX + point.x - drag.startX,
+        y: drag.originY + point.y - drag.startY,
+      };
+    }
 
-  const beginLink = useCallback(
-    (event: ReactPointerEvent<HTMLButtonElement>, nodeId: string) => {
-      if (event.button !== 0) return;
-      event.stopPropagation();
-      const point = getCanvasPoint(event.clientX, event.clientY);
-      setSelectedPort({ nodeId, port: "output" });
-      setLink({
-        fromNodeId: nodeId,
-        startX: point.x,
-        startY: point.y,
-        currentX: point.x,
-        currentY: point.y,
-      });
-    },
-    [getCanvasPoint],
-  );
+    function cancel(event: ReactPointerEvent<HTMLButtonElement>) {
+      if (drag?.pointerId === event.pointerId) setDrag(null);
+    }
+
+    return {
+      onPointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
+        if (event.button !== 0 || drag || link) return;
+        const start = getCanvasPoint(event.clientX, event.clientY);
+        const origin = getOrigin(event.currentTarget);
+        event.currentTarget.focus({ preventScroll: true });
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setDrag({
+          mode,
+          nodeId: node.id,
+          pointerId: event.pointerId,
+          startX: start.x,
+          startY: start.y,
+          originX: origin.x,
+          originY: origin.y,
+          ...origin,
+        });
+      },
+      onPointerMove(event: ReactPointerEvent<HTMLButtonElement>) {
+        const update = getUpdate(event);
+        if (!update) return;
+        if (mode === "move") {
+          update.x = Math.max(MIN_NODE_POSITION, update.x);
+          update.y = Math.max(MIN_NODE_POSITION, update.y);
+        }
+        setDrag(update);
+      },
+      onPointerUp(event: ReactPointerEvent<HTMLButtonElement>) {
+        const update = getUpdate(event);
+        if (!update) return;
+        if (update.x !== update.originX || update.y !== update.originY) {
+          changeGraph(geometryChange(mode, node.id, update.x, update.y));
+        }
+        setDrag(null);
+      },
+      onPointerCancel: cancel,
+      onLostPointerCapture: cancel,
+      onKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+        const step = event.shiftKey ? 48 : 8;
+        const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+        const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
+        if (!dx && !dy) return;
+        event.preventDefault();
+        const origin = getOrigin(event.currentTarget);
+        changeGraph(geometryChange(mode, node.id, origin.x + dx, origin.y + dy));
+      },
+    };
+  }
 
   const handleCanvasDragOver = useCallback((event: ReactDragEvent) => {
     if (!event.dataTransfer?.types.includes("Files")) return;
@@ -308,72 +330,104 @@ export function WorkflowGraph({
     [onImportFile],
   );
 
-  const completeLinkToInput = useCallback(
-    (childId: string) => {
-      if (!link) return;
-      if (childId === link.fromNodeId) {
-        setLink(null);
-        return;
-      }
-      if (wouldCreateCycle(value, link.fromNodeId, childId)) {
-        setAnnouncement(labels.cycleError);
-        setLink(null);
-        return;
-      }
-      onChange(connectNodes(value, link.fromNodeId, childId));
-      setLink(null);
-    },
-    [labels.cycleError, link, onChange, value],
-  );
+  function selectOutput(node: WorkflowNode) {
+    setOutputNodeId(node.id);
+    setAnnouncement(`${labels.connect}: ${node.title}`);
+  }
 
-  const handlePortKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLButtonElement>, nodeId: string, port: "input" | "output") => {
-      if (event.key !== "Enter" && event.key !== " ") return;
+  function connectToInput(sourceId: string, childId: string) {
+    if (sourceId === childId) return;
+    if (wouldCreateCycle(value, sourceId, childId)) {
+      setAnnouncement(labels.cycleError);
+      return;
+    }
+    changeGraph(connectNodes(value, sourceId, childId));
+    setOutputNodeId(null);
+  }
+
+  function beginLink(event: ReactPointerEvent<HTMLButtonElement>, node: WorkflowNode) {
+    if (event.button !== 0 || drag || link) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    selectOutput(node);
+    const start = nodeCenterRight(node);
+    setLink({
+      fromNodeId: node.id,
+      pointerId: event.pointerId,
+      startX: start.x,
+      startY: start.y,
+      currentX: start.x,
+      currentY: start.y,
+    });
+  }
+
+  function updateLink(event: ReactPointerEvent<HTMLDivElement>) {
+    if (link?.pointerId !== event.pointerId) return;
+    const point = getCanvasPoint(event.clientX, event.clientY);
+    setLink({ ...link, currentX: point.x, currentY: point.y });
+  }
+
+  function finishLink(event: ReactPointerEvent<HTMLDivElement>) {
+    if (link?.pointerId !== event.pointerId) return;
+    setLink(null);
+    const target = document.elementFromPoint(event.clientX, event.clientY);
+    const childId = target?.closest<HTMLElement>("[data-input-node-id]")?.dataset.inputNodeId;
+    if (childId && event.currentTarget.contains(target)) {
+      connectToInput(link.fromNodeId, childId);
+    } else if (target === event.currentTarget) {
+      const point = getCanvasPoint(event.clientX, event.clientY);
+      changeGraph(
+        addChild(value, link.fromNodeId, {
+          x: Math.max(MIN_NODE_POSITION, point.x - DEFAULT_NODE_WIDTH / 2),
+          y: Math.max(MIN_NODE_POSITION, point.y - PORT_OFFSET_Y),
+        }),
+      );
+      setOutputNodeId(null);
+    }
+  }
+
+  function deleteNode(nodeId: string) {
+    changeGraph(removeNode(value, nodeId));
+    if (selectedNodeId === nodeId) setSelectedNodeId(null);
+    if (outputNodeId === nodeId) setOutputNodeId(null);
+    if (link?.fromNodeId === nodeId) setLink(null);
+    if (drag?.nodeId === nodeId) setDrag(null);
+    canvasRef.current?.focus({ preventScroll: true });
+  }
+
+  function handleCanvasKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape" && (drag || link || outputNodeId)) {
       event.preventDefault();
       event.stopPropagation();
-      if (port === "output") {
-        setSelectedPort({ nodeId, port: "output" });
-        setAnnouncement(`${labels.connect}: ${nodeId}`);
-        return;
-      }
-      if (selectedPort?.port === "output") {
-        if (selectedPort.nodeId === nodeId) return;
-        if (wouldCreateCycle(value, selectedPort.nodeId, nodeId)) {
-          setAnnouncement(labels.cycleError);
-          return;
-        }
-        onChange(connectNodes(value, selectedPort.nodeId, nodeId));
-        setSelectedPort(null);
-        return;
-      }
-      setSelectedPort({ nodeId, port: "input" });
-    },
-    [labels.connect, labels.cycleError, onChange, selectedPort, value],
-  );
-
-  const handleCanvasKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      if (event.key === "Escape") {
-        setSelectedPort(null);
-        setLink(null);
-        return;
-      }
-      if ((event.key === "Enter" || event.key === " ") && selectedPort?.port === "output") {
-        const target = event.target as HTMLElement;
-        if (target === event.currentTarget) {
-          event.preventDefault();
-          const source = value.nodes[selectedPort.nodeId];
-          const next = addChild(value, selectedPort.nodeId, {
-            x: (source?.x ?? 40) + NODE_WIDTH + 80,
-            y: source?.y ?? 40,
-          });
-          onChange(next);
-          setSelectedPort(null);
-        }
-      }
-    },
-    [onChange, selectedPort, value],
-  );
+      setDrag(null);
+      setLink(null);
+      setOutputNodeId(null);
+      return;
+    }
+    const target = event.target as HTMLElement;
+    if (
+      event.defaultPrevented ||
+      target.closest("input, textarea, select") ||
+      target.isContentEditable
+    )
+      return;
+    if (
+      (event.key === "Delete" || event.key === "Backspace") &&
+      !event.repeat &&
+      selectedNodeId &&
+      value.nodes[selectedNodeId]
+    ) {
+      event.preventDefault();
+      deleteNode(selectedNodeId);
+    } else if (
+      target === event.currentTarget &&
+      (event.key === "Enter" || event.key === " ") &&
+      outputNodeId
+    ) {
+      event.preventDefault();
+      changeGraph(addChild(value, outputNodeId));
+      setOutputNodeId(null);
+    }
+  }
 
   const handleGenerate = useCallback(
     async (node: WorkflowNode) => {
@@ -390,7 +444,7 @@ export function WorkflowGraph({
 
   const addReferenceNode = useCallback(() => {
     const scroll = scrollRef.current;
-    const offset = nodes.length * 24;
+    const offset = (nodes.length % 5) * 24;
     onChange(
       addReference(value, {
         x: (scroll?.scrollLeft ?? 0) + 40 + offset,
@@ -401,7 +455,7 @@ export function WorkflowGraph({
 
   const addFrameNode = useCallback(() => {
     const scroll = scrollRef.current;
-    const offset = nodes.length * 24;
+    const offset = (nodes.length % 5) * 24;
     onChange(
       addChild(value, null, {
         x: (scroll?.scrollLeft ?? 0) + 72 + offset,
@@ -410,12 +464,14 @@ export function WorkflowGraph({
     );
   }, [nodes.length, onChange, value]);
 
-  return (
+  const workspace = (
     <div
       data-workflow-graph=""
       className={cn(
         "flex flex-col overflow-hidden rounded-2xl border border-border bg-muted/40 text-foreground",
-        Object.keys(value.nodes).length > 0 ? "h-[460px] md:h-[560px]" : "h-[300px] md:h-[360px]",
+        expanded
+          ? "h-full min-h-0 rounded-none border-0 bg-background"
+          : cn(nodes.length > 0 ? "h-[460px] md:h-[560px]" : "h-[300px] md:h-[360px]", className),
       )}
     >
       <div className="flex flex-wrap items-center gap-2.5 border-b border-border px-3 py-3 text-ui-sm sm:px-4">
@@ -435,21 +491,35 @@ export function WorkflowGraph({
           <FolderIcon className="size-3.5" aria-hidden="true" />
           {labels.addFrame}
         </button>
-        {selectedPort?.port === "output" ? (
+        {outputNodeId ? (
           <button
             type="button"
             className="min-h-9 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-700"
-            onClick={() => setSelectedPort(null)}
+            onClick={() => {
+              setOutputNodeId(null);
+              setLink(null);
+            }}
           >
             {labels.cancelConnect}
           </button>
         ) : null}
-        <div className="ml-auto hidden max-w-64 text-right text-ui-xs text-muted-foreground sm:block">
+        <div className="hidden max-w-64 text-ui-xs text-muted-foreground sm:block">
           {labels.emptyCanvas}
         </div>
+        {expanded ? (
+          <DialogClose className="ml-auto" render={<Button variant="outline" />}>
+            <XIcon aria-hidden="true" />
+            {labels.collapseWorkspace}
+          </DialogClose>
+        ) : (
+          <DialogTrigger ref={expandRef} className="ml-auto" render={<Button variant="outline" />}>
+            <Maximize2 aria-hidden="true" />
+            {labels.expandWorkspace}
+          </DialogTrigger>
+        )}
       </div>
 
-      <div ref={scrollRef} className="relative flex-1 overflow-auto">
+      <div ref={restoreScroll} className="relative min-h-0 flex-1 overflow-auto overscroll-contain">
         <div
           ref={canvasRef}
           role="region"
@@ -457,7 +527,7 @@ export function WorkflowGraph({
           tabIndex={0}
           data-testid="workflow-canvas"
           className={cn(
-            "relative min-h-full outline-none transition-colors",
+            "relative min-h-full min-w-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset",
             isDropActive && "bg-primary/5 ring-2 ring-primary/30 ring-inset",
           )}
           style={{
@@ -472,16 +542,16 @@ export function WorkflowGraph({
           onDragEnter={handleCanvasDragOver}
           onDragLeave={handleCanvasDragLeave}
           onDrop={handleCanvasDrop}
-          onKeyDown={(event) => {
-            if ((event.key === "Delete" || event.key === "Backspace") && selectedNodeId) {
-              const target = event.target as HTMLElement;
-              const tag = target.tagName.toLowerCase();
-              if (tag === "input" || tag === "textarea" || target.isContentEditable) return;
-              event.preventDefault();
-              onChange(removeNode(value, selectedNodeId));
-              setSelectedNodeId(null);
-              setSelectedPort((current) => (current?.nodeId === selectedNodeId ? null : current));
-            }
+          onKeyDown={handleCanvasKeyDown}
+          onPointerMove={updateLink}
+          onPointerUp={finishLink}
+          onLostPointerCapture={(event) => {
+            if (link?.pointerId === event.pointerId) setLink(null);
+          }}
+          onPointerCancel={(event) => {
+            if (link?.pointerId !== event.pointerId) return;
+            setLink(null);
+            setOutputNodeId(null);
           }}
           onPointerDown={(event) => {
             if (event.target === event.currentTarget) setSelectedNodeId(null);
@@ -490,7 +560,7 @@ export function WorkflowGraph({
           {isDropActive ? (
             <div className="pointer-events-none absolute inset-0 z-20 flex items-start justify-center pt-6">
               <div className="rounded-full border border-primary/30 bg-background/95 px-3 py-1.5 text-ui-xs font-medium text-primary shadow-sm">
-                Drop image or video to create reference
+                {labels.dropMedia}
               </div>
             </div>
           ) : null}
@@ -500,7 +570,7 @@ export function WorkflowGraph({
           >
             {nodes.map((node) => {
               if (!node.parentId) return null;
-              const parent = value.nodes[node.parentId];
+              const parent = displayedNodes.get(node.parentId);
               if (!parent) return null;
               const start = nodeCenterRight(parent);
               const end = nodeCenterLeft(node);
@@ -530,11 +600,12 @@ export function WorkflowGraph({
           {nodes.map((node) => {
             const selected = getSelectedVariant(node);
             const asset = getNodeAsset(value, node.id, assets);
+            const previewKind = asset ? getAssetPreviewKind(asset) : null;
+            const preset = node.previewPreset ?? "none";
+            const filter = applyLutFilter(preset);
+            const size = getNodeSize(node);
             const parentAsset = getParentAsset(value, node.id, assets);
-            const isOutputSelected =
-              selectedPort?.port === "output" && selectedPort.nodeId === node.id;
-            const isInputSelected =
-              selectedPort?.port === "input" && selectedPort.nodeId === node.id;
+            const isOutputSelected = outputNodeId === node.id;
             const canInput = node.kind === "generation";
 
             return (
@@ -542,72 +613,91 @@ export function WorkflowGraph({
                 key={node.id}
                 data-node-id={node.id}
                 className={cn(
-                  "absolute rounded-2xl border bg-card/95 shadow-sm transition-shadow",
+                  "absolute flex flex-col rounded-2xl border bg-card/95 shadow-sm transition-shadow",
                   selectedNodeId === node.id
-                    ? "border-primary ring-2 ring-primary/25"
+                    ? "z-10 border-primary ring-2 ring-primary/25"
                     : "border-border",
                 )}
-                style={{ left: node.x, top: node.y, width: NODE_WIDTH }}
-                onPointerDown={() => setSelectedNodeId(node.id)}
+                style={{ left: node.x, top: node.y, ...size }}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  if (
+                    !(event.target as Element).closest("button, input, textarea, select, video")
+                  ) {
+                    canvasRef.current?.focus({ preventScroll: true });
+                  }
+                  setSelectedNodeId(node.id);
+                }}
+                onFocus={() => setSelectedNodeId(node.id)}
               >
-                <div
-                  className="relative flex cursor-grab items-center gap-2.5 border-b border-border px-4 py-3 active:cursor-grabbing"
-                  onPointerDown={(event) => beginDrag(event, node)}
-                >
+                <div className="relative flex h-[46px] shrink-0 items-center gap-2 border-b border-border px-5">
+                  {canInput ? (
+                    <button
+                      type="button"
+                      data-input-node-id={node.id}
+                      aria-label={`${labels.input}: ${node.title}`}
+                      className="absolute -left-px top-1/2 z-10 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-border bg-background text-ui-xs leading-none"
+                      onClick={() => {
+                        if (outputNodeId) connectToInput(outputNodeId, node.id);
+                      }}
+                    >
+                      •
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     data-output-node-id={node.id}
                     aria-label={`${labels.output}: ${node.title}`}
                     aria-pressed={isOutputSelected}
                     className={cn(
-                      "absolute right-0 top-1/2 z-10 h-5 w-5 -translate-y-1/2 translate-x-1/2 rounded-full border border-border bg-background text-ui-xs leading-none",
+                      "absolute -right-px top-1/2 z-10 size-5 -translate-y-1/2 translate-x-1/2 touch-none rounded-full border border-border bg-background text-ui-xs leading-none",
                       isOutputSelected && "bg-amber-400 text-black",
                     )}
-                    onPointerDown={(event) => beginLink(event, node.id)}
-                    onKeyDown={(event) => handlePortKeyDown(event, node.id, "output")}
+                    onPointerDown={(event) => beginLink(event, node)}
+                    onClick={(event) => {
+                      if (event.detail === 0) selectOutput(node);
+                    }}
                   >
                     •
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`${labels.move}: ${node.title}`}
+                    title={labels.move}
+                    className="grid size-8 shrink-0 cursor-grab touch-none place-items-center rounded-md text-muted-foreground hover:bg-muted active:cursor-grabbing"
+                    {...geometryHandlers("move", node)}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 fill-current">
+                      {[4, 8, 12].map((y) => (
+                        <g key={y}>
+                          <circle cx="6" cy={y} r="1.15" />
+                          <circle cx="10" cy={y} r="1.15" />
+                        </g>
+                      ))}
+                    </svg>
                   </button>
                   <input
                     className="min-w-0 flex-1 bg-transparent text-ui-sm font-medium outline-none"
                     value={node.title}
                     aria-label={node.title}
-                    onPointerDown={(event) => event.stopPropagation()}
                     onChange={(event) =>
                       onChange(updateNodeTitle(value, node.id, event.target.value))
                     }
                   />
                   <button
                     type="button"
-                    className="rounded px-1 text-ui-xs opacity-60 hover:bg-muted hover:opacity-100"
+                    className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive"
                     aria-label={`${labels.delete} ${node.title}`}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={() => onChange(removeNode(value, node.id))}
+                    title={labels.delete}
+                    onClick={() => deleteNode(node.id)}
                   >
-                    ×
+                    <Trash2 className="size-4" aria-hidden="true" />
                   </button>
                 </div>
 
-                <div className="space-y-4 p-4">
+                <div className="min-h-0 flex-1 space-y-3 overflow-auto px-4 pt-3 pb-6">
                   {canInput ? (
-                    <div className="relative flex items-center gap-2 pl-4 text-ui-xs opacity-75">
-                      <button
-                        type="button"
-                        data-input-node-id={node.id}
-                        aria-label={`${labels.input}: ${node.title}`}
-                        aria-pressed={isInputSelected}
-                        className={cn(
-                          "absolute left-0 top-1/2 z-10 h-5 w-5 -translate-y-1/2 -translate-x-1/2 rounded-full border border-border bg-background text-ui-xs leading-none",
-                          isInputSelected && "bg-amber-400 text-black",
-                        )}
-                        onPointerDown={(event) => {
-                          event.stopPropagation();
-                          if (link) completeLinkToInput(node.id);
-                        }}
-                        onKeyDown={(event) => handlePortKeyDown(event, node.id, "input")}
-                      >
-                        •
-                      </button>
+                    <div className="flex items-center gap-2 text-ui-xs opacity-75">
                       <span className="truncate">
                         {node.parentId
                           ? (value.nodes[node.parentId]?.title ?? node.parentId)
@@ -617,7 +707,7 @@ export function WorkflowGraph({
                         <button
                           type="button"
                           className="ml-auto rounded px-1 hover:bg-muted"
-                          onPointerDown={(event) => event.stopPropagation()}
+                          aria-label={`${labels.disconnect}: ${node.title}`}
                           onClick={() => onChange(disconnectNode(value, node.id))}
                         >
                           ×
@@ -628,17 +718,60 @@ export function WorkflowGraph({
 
                   {asset ? (
                     <div className="space-y-2">
-                      <img
-                        src={asset.url}
-                        alt={node.title}
-                        className="max-h-48 w-full rounded-md border border-border object-contain"
-                      />
+                      {previewKind === "image" ? (
+                        <img
+                          src={asset.url}
+                          alt={node.title}
+                          draggable={false}
+                          className="max-h-72 w-full rounded-md border border-border object-contain"
+                          style={{ filter }}
+                        />
+                      ) : previewKind === "video" ? (
+                        // Uploaded and generated assets do not provide a caption track.
+                        // oxlint-disable-next-line jsx-a11y/media-has-caption
+                        <video
+                          src={asset.url}
+                          aria-label={node.title}
+                          className="max-h-72 w-full rounded-md border border-border object-contain"
+                          style={{ filter }}
+                          controls
+                          playsInline
+                          preload="metadata"
+                        />
+                      ) : null}
+                      {previewKind ? (
+                        <label className="block space-y-1 text-ui-xs">
+                          <span>{labels.previewColor}</span>
+                          <select
+                            className="w-full rounded-md border border-border bg-background px-2 py-1"
+                            aria-label={labels.previewColor}
+                            value={filter ? preset : "none"}
+                            aria-describedby={`${presetHintId}-${node.id}`}
+                            onChange={(event) =>
+                              changeGraph(setNodePreviewPreset(value, node.id, event.target.value))
+                            }
+                          >
+                            {Object.entries(labels.previewPresets).map(([key, label]) => (
+                              <option key={key} value={key}>
+                                {label}
+                              </option>
+                            ))}
+                          </select>
+                          <span
+                            id={`${presetHintId}-${node.id}`}
+                            className="block text-muted-foreground"
+                          >
+                            {labels.previewOnly}
+                          </span>
+                        </label>
+                      ) : null}
                       <div className="flex gap-2">
                         <button
                           type="button"
                           className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border px-3 py-2 text-ui-xs hover:bg-muted"
-                          onPointerDown={(event) => event.stopPropagation()}
-                          onClick={() => downloadAsset(asset, `${node.title}.png`)}
+                          title={labels.downloadOriginal}
+                          aria-label={labels.downloadOriginal}
+                          onClick={() => downloadAsset(asset, node.title)}
                         >
                           <DownloadIcon className="size-3.5" aria-hidden="true" />
                           {labels.download}
@@ -669,7 +802,6 @@ export function WorkflowGraph({
                                 ? "border-foreground/40 bg-foreground/10"
                                 : "border-border opacity-70",
                             )}
-                            onPointerDown={(event) => event.stopPropagation()}
                             onClick={() => onChange(setVariant(value, node.id, variant.id))}
                           >
                             {index + 1}
@@ -686,7 +818,6 @@ export function WorkflowGraph({
                         <textarea
                           className="min-h-24 w-full resize-y rounded-lg border border-border bg-transparent px-3 py-2 text-ui-sm outline-none focus:border-foreground/30"
                           value={node.prompt ?? ""}
-                          onPointerDown={(event) => event.stopPropagation()}
                           onChange={(event) =>
                             onChange(updateNodePrompt(value, node.id, event.target.value))
                           }
@@ -713,6 +844,23 @@ export function WorkflowGraph({
                     </>
                   ) : null}
                 </div>
+                <button
+                  type="button"
+                  aria-label={`${labels.resize}: ${node.title}`}
+                  title={labels.resize}
+                  className="absolute right-0 bottom-0 grid size-6 cursor-nwse-resize touch-none place-items-center rounded-br-2xl bg-card text-muted-foreground hover:text-foreground"
+                  {...geometryHandlers("resize", node)}
+                >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    className="size-4"
+                    fill="none"
+                    stroke="currentColor"
+                  >
+                    <path d="m5 12 7-7m-3 7 3-3" />
+                  </svg>
+                </button>
               </article>
             );
           })}
@@ -723,5 +871,30 @@ export function WorkflowGraph({
         {announcement}
       </div>
     </div>
+  );
+  return (
+    <Dialog
+      open={expanded}
+      onOpenChange={(open) => {
+        changeExpanded(open);
+        onExpandedChange?.(open);
+      }}
+    >
+      {expanded ? (
+        <DialogPopup fullScreen showCloseButton={false} finalFocus={false}>
+          <DialogTitle className="sr-only">{canvasAriaLabel}</DialogTitle>
+          <div className="flex h-full min-h-0 flex-col pt-[var(--app-top-notch-clearance,2.75rem)]">
+            <div className="min-h-0 flex-1">{workspace}</div>
+            {expandedControls ? (
+              <div className="max-h-[55dvh] shrink-0 overflow-y-auto border-t border-border p-3">
+                {expandedControls}
+              </div>
+            ) : null}
+          </div>
+        </DialogPopup>
+      ) : (
+        workspace
+      )}
+    </Dialog>
   );
 }

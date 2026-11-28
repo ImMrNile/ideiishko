@@ -12,6 +12,7 @@ import { disabledModelIdsForInstance } from "~/lib/providerModelVisibility";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuTrigger, MenuItem, MenuSeparator, MenuGroup } from "~/components/ui/menu";
 import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
+import { COMPOSER_INPUT_SURFACE_CLASS_NAME } from "~/components/chat/composerPickerStyles";
 import { ChevronDownIcon } from "~/lib/icons";
 import { MediaEditor } from "~/components/media-editor/MediaEditor";
 import { VoiceFlowButton } from "~/components/voice-flow/VoiceFlowButton";
@@ -32,16 +33,16 @@ import {
 import {
   addChild,
   addReference,
-  appendNodeVariant,
   createEmptyWorkflowGraphState,
   createVariant,
   createWorkflowId,
   getNodeAsset,
+  getNodeSize,
   getParentAsset,
   removeNode,
   updateNodePrompt,
   type WorkflowAsset,
-  type WorkflowGraphState,
+  type WorkflowGenerationSettings,
   type WorkflowNode,
 } from "~/components/workflow-graph/workflowGraphLogic";
 import {
@@ -50,40 +51,28 @@ import {
   isSupportedMediaFile,
   readMediaFileAsBase64,
   canStartGeneration,
-  assetsFromGeneration,
   type MediaWorkflowAsset,
   type MediaAttachmentDraft,
 } from "./mediaWorkflowLogic";
 import {
-  STUDIO_GRAPH_STORAGE_KEY,
   STUDIO_TAB_ITEMS,
   assetToAttachment,
   downloadWorkflowAsset,
-  loadWorkflowGraphState,
   mergeWorkflowAssets,
   readFileAsDataUrl,
   runStudioQCChecks,
-  saveWorkflowGraphState,
   workflowAssetsFromAttachments,
   workflowAssetsFromMediaAssets,
   type StudioTabId,
   type StudioTabItem,
 } from "./studioWorkflow";
+import {
+  applyStudioGenerationResult,
+  isActiveStudioGeneration,
+  type StudioGeneration,
+} from "./studioGenerationHistory";
 import { studioObjectUrls, useStudioUiStore } from "./studioUiStore";
-import type {
-  MediaGenerationKind,
-  MediaModelDescriptor,
-  MediaGenerationResult,
-  MediaGenerateInput,
-  MediaGetGenerationInput,
-} from "@iishko/contracts";
-
-interface PendingJob {
-  jobId: string;
-  providerInstanceId: MediaModelDescriptor["providerInstanceId"];
-  kind: MediaGenerationKind;
-  modelId: string;
-}
+import type { MediaModelDescriptor, MediaGenerateInput } from "@iishko/contracts";
 
 function revokeAttachmentUrls(attachments: MediaAttachmentDraft[]) {
   attachments.forEach((attachment) => {
@@ -95,44 +84,101 @@ function makeAssetId(): string {
   return `asset_${crypto.randomUUID()}`;
 }
 
+const DEFAULT_GENERATION_OPTIONS = {
+  size: "auto",
+  resolution: "auto",
+  duration: "auto",
+  format: "auto",
+};
+
 export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "route" }) {
   const { t } = useTranslation();
   const { settings } = useAppSettings();
   const router = useRouter();
   const pathname = useLocation({ select: (location) => location.pathname });
   const routeMode = mode === "route";
+  const [graphExpanded, setGraphExpanded] = useState(false);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const showPanel = useStudioUiStore((state) => state.open);
   const setShowPanel = useStudioUiStore((state) => state.setOpen);
   const [workflowMenuOpen, setWorkflowMenuOpen] = useState(false);
   const activeTab = useStudioUiStore((state) => state.activeTab);
   const setActiveTab = useStudioUiStore((state) => state.setActiveTab);
-  const kind = useStudioUiStore((state) => state.kind);
-  const setKind = useStudioUiStore((state) => state.setKind);
+  const workspaceKind = useStudioUiStore((state) => state.kind);
+  const setWorkspaceKind = useStudioUiStore((state) => state.setKind);
   const prompt = useStudioUiStore((state) => state.prompt);
   const setPrompt = useStudioUiStore((state) => state.setPrompt);
   const catalog = useQuery(mediaModelCatalogOptions());
   const models = catalog.data?.models;
   const modelsError = catalog.isError ? t("media:loadFailed") : catalog.data?.errors[0]?.message;
-  const [generationOptions, setGenerationOptions] = useState({
-    size: "auto",
-    resolution: "auto",
-    duration: "auto",
-    format: "auto",
-  });
-  const selectedKey = useStudioUiStore((state) => state.selectedKey);
-  const setSelectedKey = useStudioUiStore((state) => state.setSelectedKey);
+  const [workspaceOptions, setWorkspaceOptions] = useState(DEFAULT_GENERATION_OPTIONS);
+  const workspaceModelKey = useStudioUiStore((state) => state.selectedKey);
+  const setWorkspaceModelKey = useStudioUiStore((state) => state.setSelectedKey);
   const attachments = useStudioUiStore((state) => state.attachments);
   const setAttachments = useStudioUiStore((state) => state.setAttachments);
-  const [busy, setBusy] = useState(false);
-  const [busyNodeIds, setBusyNodeIds] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<MediaGenerationResult | null>(null);
-  const generatedAssets = useStudioUiStore((state) => state.generatedAssets);
+  const editedAssets = useStudioUiStore((state) => state.generatedAssets);
   const setGeneratedAssets = useStudioUiStore((state) => state.setGeneratedAssets);
-  const [pendingJob, setPendingJob] = useState<PendingJob | null>(null);
-  const [workflowGraph, setWorkflowGraph] = useState<WorkflowGraphState>(() =>
-    createEmptyWorkflowGraphState(),
+  const generations = useStudioUiStore((state) => state.generations);
+  const generationStorageFailed = useStudioUiStore((state) => state.generationStorageFailed);
+  const hydrateWorkflow = useStudioUiStore((state) => state.hydrateWorkflow);
+  const recordGeneration = useStudioUiStore((state) => state.recordGeneration);
+  const workflowGraph = useStudioUiStore((state) => state.workflowGraph);
+  const setWorkflowGraph = useStudioUiStore((state) => state.setWorkflowGraph);
+  const selectedNode = selectedNodeId ? workflowGraph.nodes[selectedNodeId] : undefined;
+  const generationTarget =
+    activeTab === "workflow" && selectedNode?.kind === "generation" ? selectedNode : undefined;
+  const workspaceSettings = useMemo(
+    () => ({ kind: workspaceKind, modelKey: workspaceModelKey, options: workspaceOptions }),
+    [workspaceKind, workspaceModelKey, workspaceOptions],
   );
+  const {
+    kind,
+    modelKey: selectedKey,
+    options: generationOptions,
+  } = generationTarget?.generationSettings ?? workspaceSettings;
+  const updateGenerationSettings = (
+    update: (settings: WorkflowGenerationSettings) => WorkflowGenerationSettings,
+  ) => {
+    if (generationTarget) {
+      setWorkflowGraph((graph) => {
+        const node = graph.nodes[generationTarget.id];
+        if (!node) return graph;
+        return {
+          ...graph,
+          nodes: {
+            ...graph.nodes,
+            [node.id]: {
+              ...node,
+              generationSettings: update(node.generationSettings ?? workspaceSettings),
+            },
+          },
+        };
+      });
+    } else {
+      const next = update(workspaceSettings);
+      setWorkspaceKind(next.kind);
+      setWorkspaceModelKey(next.modelKey);
+      setWorkspaceOptions(next.options);
+    }
+  };
+  const setKind = (next: typeof kind) =>
+    updateGenerationSettings((current) =>
+      current.kind === next
+        ? current
+        : { kind: next, modelKey: null, options: DEFAULT_GENERATION_OPTIONS },
+    );
+  const setSelectedKey = (modelKey: string) =>
+    updateGenerationSettings((current) =>
+      current.modelKey === modelKey
+        ? current
+        : { ...current, modelKey, options: DEFAULT_GENERATION_OPTIONS },
+    );
+  const setGenerationOptions = (
+    update: (options: typeof generationOptions) => typeof generationOptions,
+  ) => updateGenerationSettings((current) => ({ ...current, options: update(current.options) }));
+  const [refreshingIds, setRefreshingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const refreshInFlight = useRef(new Set<string>());
   const [selectedExportId, setSelectedExportId] = useState<string | null>(null);
   const objectUrlsRef = studioObjectUrls;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -142,6 +188,10 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
     (state) => state.chatWorkspaceRoot ?? state.studioWorkspaceRoot,
   );
 
+  const generatedAssets = useMemo(
+    () => [...editedAssets, ...generations.flatMap((generation) => generation.assets)],
+    [editedAssets, generations],
+  );
   const workflowAssets = useMemo(
     () =>
       mergeWorkflowAssets(
@@ -165,11 +215,11 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
     () => generatedAssets.filter((asset) => asset.kind === "video"),
     [generatedAssets],
   );
-  const busyNodeIdsList = useMemo(
-    () => Object.keys(busyNodeIds).filter((id) => busyNodeIds[id]),
-    [busyNodeIds],
-  );
-  const activeGenerationCount = busyNodeIdsList.length + Number(busy) + Number(Boolean(pendingJob));
+  const activeGenerations = generations.filter(isActiveStudioGeneration);
+  const busyNodeIds = Object.fromEntries(activeGenerations.map(({ nodeId }) => [nodeId, true]));
+  const busy = activeGenerations.some((generation) => generation.status === "submitting");
+  const pendingJob = activeGenerations.find((generation) => generation.status === "processing");
+  const activeGenerationCount = activeGenerations.length;
 
   useEffect(() => {
     const openStudio = () => {
@@ -181,20 +231,8 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
   }, [pathname, router, setShowPanel]);
 
   useEffect(() => {
-    const loaded = loadWorkflowGraphState(
-      typeof window !== "undefined" ? window.localStorage : null,
-    );
-    if (loaded) setWorkflowGraph(loaded);
-  }, []);
-
-  useEffect(() => {
-    saveWorkflowGraphState(
-      typeof window !== "undefined" ? window.localStorage : null,
-      workflowGraph,
-      workflowAssets,
-      STUDIO_GRAPH_STORAGE_KEY,
-    );
-  }, [workflowGraph, workflowAssets]);
+    if (routeMode) void hydrateWorkflow();
+  }, [hydrateWorkflow, routeMode]);
 
   const visibleModels = useMemo(
     () =>
@@ -248,10 +286,6 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
             : (["mp3"] as const),
     };
   }, [kind, selectedModel]);
-
-  useEffect(() => {
-    setGenerationOptions({ size: "auto", resolution: "auto", duration: "auto", format: "auto" });
-  }, [kind, selectedModel?.modelId, selectedModel?.providerInstanceId]);
 
   useEffect(() => {
     if (!selectedExportId && generatedAssets[0]) setSelectedExportId(generatedAssets[0].id);
@@ -316,6 +350,7 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
       model: MediaModelDescriptor,
       inputPrompt: string,
       inputAttachments: Array<{ name: string; mimeType: string; dataBase64: string }>,
+      generationOptions: WorkflowGenerationSettings["options"],
     ): MediaGenerateInput => {
       const size = generationOptions.size === "auto" ? model.defaultSize : generationOptions.size;
       const resolution =
@@ -331,16 +366,16 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
       return {
         providerInstanceId: model.providerInstanceId,
         modelId: model.modelId,
-        kind,
+        kind: model.kind,
         prompt: inputPrompt.trim(),
         attachments: inputAttachments,
-        ...(kind === "image" && size ? { size } : {}),
-        ...(kind === "video" && resolution ? { resolution } : {}),
-        ...(kind === "video" && duration !== undefined ? { durationSeconds: duration } : {}),
+        ...(model.kind === "image" && size ? { size } : {}),
+        ...(model.kind === "video" && resolution ? { resolution } : {}),
+        ...(model.kind === "video" && duration !== undefined ? { durationSeconds: duration } : {}),
         ...(format ? { format: format as NonNullable<MediaGenerateInput["format"]> } : {}),
       };
     },
-    [generationOptions, kind],
+    [],
   );
 
   const runGenerate = useCallback(
@@ -348,99 +383,148 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
       prompt: string;
       attachments: Array<{ name: string; mimeType: string; dataBase64: string }>;
       nodeId?: string;
+      settings?: WorkflowGenerationSettings;
     }) => {
+      const preferences = input.settings ?? workspaceSettings;
+      const selectedModel =
+        visibleModels.find(
+          (model) =>
+            model.kind === preferences.kind && mediaModelKey(model) === preferences.modelKey,
+        ) ?? selectDefaultMediaModel(visibleModels, preferences.kind);
       if (!selectedModel) return;
+      await hydrateWorkflow();
+      const active = useStudioUiStore.getState().generations.filter(isActiveStudioGeneration);
       if (
         !canStartGeneration({
           model: selectedModel,
           prompt: input.prompt,
           attachmentCount: input.attachments.length,
-          busy: input.nodeId ? Boolean(busyNodeIds[input.nodeId]) : busy,
+          busy: input.nodeId
+            ? active.some((generation) => generation.nodeId === input.nodeId)
+            : active.some((generation) => generation.status === "submitting"),
         })
       ) {
         return;
       }
-      if (input.nodeId) setBusyNodeIds((prev) => ({ ...prev, [input.nodeId!]: true }));
-      else setBusy(true);
-      setError(null);
-      setResult(null);
-      setPendingJob(null);
-      try {
-        const api = ensureNativeApi();
-        const res = await api.media.generate(
-          createGenerationInput(selectedModel, input.prompt, input.attachments),
+      const request = createGenerationInput(
+        selectedModel,
+        input.prompt,
+        input.attachments,
+        preferences.options,
+      );
+      const id = createWorkflowId();
+      const nodeId = input.nodeId ?? id;
+      const generation: StudioGeneration = {
+        id,
+        nodeId,
+        providerInstanceId: request.providerInstanceId,
+        modelId: request.modelId,
+        modelLabel: `${selectedModel.providerName} · ${selectedModel.name}`,
+        kind: request.kind,
+        prompt: request.prompt,
+        createdAt: new Date().toISOString(),
+        status: "submitting",
+        assets: [],
+      };
+      if (!input.nodeId) {
+        setWorkflowGraph((graph) =>
+          addChild(graph, null, {
+            id: nodeId,
+            prompt: request.prompt,
+            generationSettings: preferences,
+            x: graph.nodeOrder.reduce((x, graphId) => {
+              const node = graph.nodes[graphId];
+              return node ? Math.max(x, node.x + getNodeSize(node).width + 44) : x;
+            }, 48),
+          }),
         );
-        if (res.status === "completed") {
-          setResult(res);
-          const assets = assetsFromGeneration(res);
-          if (assets.length) {
-            setGeneratedAssets((current) => [...assets, ...current]);
-            setSelectedExportId((prev) => prev ?? assets[0]?.id ?? null);
-            if (input.nodeId) {
-              setWorkflowGraph((current) => {
-                let next = current;
-                for (const asset of assets) {
-                  next = appendNodeVariant(next, input.nodeId!, createVariant(asset.id), true);
-                }
-                return next;
-              });
-            }
-          }
-        } else if (res.status === "processing") {
-          setPendingJob({
-            jobId: res.jobId,
-            providerInstanceId: selectedModel.providerInstanceId,
-            kind,
-            modelId: selectedModel.modelId,
-          });
-        } else {
-          setError(res.message ?? t("media:unknown"));
-        }
+      }
+      setError(null);
+      await recordGeneration(generation);
+      try {
+        const result = await ensureNativeApi().media.generate(request);
+        await recordGeneration(applyStudioGenerationResult(generation, result));
+        if (result.status === "unknown") setError(result.message ?? t("media:unknown"));
       } catch {
+        await recordGeneration({ ...generation, status: "failed" });
         setError(t("media:generationFailed"));
-      } finally {
-        if (input.nodeId) setBusyNodeIds((prev) => ({ ...prev, [input.nodeId!]: false }));
-        else setBusy(false);
       }
     },
-    [busy, busyNodeIds, createGenerationInput, kind, selectedModel, t],
+    [
+      createGenerationInput,
+      hydrateWorkflow,
+      recordGeneration,
+      visibleModels,
+      workspaceSettings,
+      setWorkflowGraph,
+      t,
+    ],
   );
 
-  const startGeneration = useCallback(async () => {
-    await runGenerate({
-      prompt,
-      attachments: attachments.map((a) => ({
-        name: a.name,
-        mimeType: a.mimeType,
-        dataBase64: a.dataBase64,
-      })),
-    });
-  }, [attachments, prompt, runGenerate]);
-
   const handleGenerateNode = useCallback(
-    async (node: WorkflowNode, parentAsset: WorkflowAsset | null) => {
+    async (
+      node: WorkflowNode,
+      parentAsset: WorkflowAsset | null,
+      extra: MediaAttachmentDraft[] = [],
+    ) => {
       const nodePrompt = node.prompt.trim() || prompt.trim();
       const nodeAttachments: Array<{ name: string; mimeType: string; dataBase64: string }> = [];
       if (parentAsset) {
         const converted = await assetToAttachment(parentAsset);
-        if (converted) nodeAttachments.push(converted);
+        if (!converted) {
+          setError(t("media:unsupportedFile"));
+          return;
+        }
+        nodeAttachments.push(converted);
       }
-      await runGenerate({ prompt: nodePrompt, attachments: nodeAttachments, nodeId: node.id });
+      nodeAttachments.push(
+        ...extra.map(({ name, mimeType, dataBase64 }) => ({ name, mimeType, dataBase64 })),
+      );
+      await runGenerate({
+        prompt: nodePrompt,
+        attachments: nodeAttachments,
+        nodeId: node.id,
+        ...(node.generationSettings ? { settings: node.generationSettings } : {}),
+      });
     },
-    [prompt, runGenerate],
+    [prompt, runGenerate, t],
   );
+
+  const targetParentAsset = generationTarget
+    ? getParentAsset(workflowGraph, generationTarget.id, workflowAssets)
+    : null;
+  const startGeneration = async () => {
+    if (generationTarget) {
+      await handleGenerateNode(generationTarget, targetParentAsset, attachments);
+      return;
+    }
+    await runGenerate({
+      prompt,
+      attachments: attachments.map(({ name, mimeType, dataBase64 }) => ({
+        name,
+        mimeType,
+        dataBase64,
+      })),
+    });
+  };
 
   const handleAddStoryboardShot = useCallback(() => {
     setWorkflowGraph((current) => addChild(current, null));
-  }, []);
+  }, [setWorkflowGraph]);
 
-  const handleStoryboardPromptChange = useCallback((nodeId: string, value: string) => {
-    setWorkflowGraph((current) => updateNodePrompt(current, nodeId, value));
-  }, []);
+  const handleStoryboardPromptChange = useCallback(
+    (nodeId: string, value: string) => {
+      setWorkflowGraph((current) => updateNodePrompt(current, nodeId, value));
+    },
+    [setWorkflowGraph],
+  );
 
-  const handleRemoveStoryboardShot = useCallback((nodeId: string) => {
-    setWorkflowGraph((current) => removeNode(current, nodeId));
-  }, []);
+  const handleRemoveStoryboardShot = useCallback(
+    (nodeId: string) => {
+      setWorkflowGraph((current) => removeNode(current, nodeId));
+    },
+    [setWorkflowGraph],
+  );
 
   const handleWorkflowImportFile = useCallback(
     async (file: File, kind: "image" | "video") => {
@@ -470,36 +554,37 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
         setError(t("media:unsupportedFile"));
       }
     },
-    [setActiveTab, setAttachments, t],
+    [setActiveTab, setAttachments, setWorkflowGraph, t],
   );
 
-  const refreshProcessing = useCallback(async () => {
-    if (!pendingJob) return;
-    try {
-      const api = ensureNativeApi();
-      const input: MediaGetGenerationInput = {
-        providerInstanceId: pendingJob.providerInstanceId,
-        kind: pendingJob.kind,
-        jobId: pendingJob.jobId,
-      };
-      const res = await api.media.getGeneration(input);
-      if (res.status === "completed") {
-        setResult(res);
-        const assets = assetsFromGeneration(res);
-        if (assets.length) {
-          setGeneratedAssets((current) => [...assets, ...current]);
-          setSelectedExportId((prev) => prev ?? assets[0]?.id ?? null);
+  const refreshProcessing = useCallback(
+    async (generation = pendingJob) => {
+      if (generation?.status !== "processing" || !generation.jobId) return;
+      const { id, jobId, providerInstanceId, kind } = generation;
+      const inFlight = refreshInFlight.current;
+      if (inFlight.has(id)) return;
+      inFlight.add(id);
+      setRefreshingIds(new Set(inFlight));
+      setError(null);
+      try {
+        const result = await ensureNativeApi().media.getGeneration({
+          providerInstanceId,
+          kind,
+          jobId,
+        });
+        if (useStudioUiStore.getState().generations.find((row) => row.id === id) === generation) {
+          await recordGeneration(applyStudioGenerationResult(generation, result));
         }
-        setPendingJob(null);
-      } else if (res.status === "unknown") {
-        setError(res.message ?? t("media:unknown"));
-        setPendingJob(null);
+      } catch {
+        // A failed status check does not prove the provider job failed.
+        setError(t("media:generationFailed"));
+      } finally {
+        inFlight.delete(id);
+        setRefreshingIds(new Set(inFlight));
       }
-    } catch {
-      setError(t("media:generationFailed"));
-      setPendingJob(null);
-    }
-  }, [pendingJob, t]);
+    },
+    [pendingJob, recordGeneration, t],
+  );
 
   const downloadAsset = useCallback((asset: MediaWorkflowAsset) => {
     downloadWorkflowAsset(asset);
@@ -553,17 +638,17 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
       setWorkflowMenuOpen(false);
       switch (action) {
         case "new":
+          void hydrateWorkflow().then(() => setWorkflowGraph(createEmptyWorkflowGraphState()));
           revokeAttachmentUrls(attachments);
           objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
           objectUrlsRef.current.clear();
-          setKind("image");
+          setWorkspaceKind("image");
+          setWorkspaceModelKey(null);
+          setWorkspaceOptions(DEFAULT_GENERATION_OPTIONS);
           setPrompt("");
           setAttachments([]);
-          setResult(null);
           setGeneratedAssets([]);
-          setPendingJob(null);
           setError(null);
-          setWorkflowGraph(createEmptyWorkflowGraphState());
           setActiveTab("workflow");
           openRoute();
           break;
@@ -585,14 +670,14 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
           break;
       }
     },
-    [attachments, handleFileClick, openRoute, closeRoute],
+    [attachments, handleFileClick, openRoute, closeRoute, hydrateWorkflow, setWorkflowGraph],
   );
 
   const canGenerate = canStartGeneration({
     model: selectedModel,
-    prompt,
-    attachmentCount: attachments.length,
-    busy,
+    prompt: generationTarget?.prompt.trim() || prompt,
+    attachmentCount: attachments.length + Number(Boolean(targetParentAsset)),
+    busy: generationTarget ? Boolean(busyNodeIds[generationTarget.id]) : busy,
   });
 
   const qcChecks = useMemo(
@@ -601,17 +686,17 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
         prompt,
         attachmentCount: attachments.length,
         generatedAssetCount: generatedAssets.length,
-        hasCompletedResult: result?.status === "completed" || generatedAssets.length > 0,
+        hasCompletedResult: generations.some((generation) => generation.status === "completed"),
       }),
-    [attachments.length, generatedAssets.length, prompt, result?.status],
+    [attachments.length, generatedAssets.length, generations, prompt],
   );
 
   const selectedExportAsset =
     generatedAssets.find((asset) => asset.id === selectedExportId) ?? null;
 
-  const modelPicker = (
-    <section className="space-y-3">
-      <label className="block text-ui-sm font-medium text-foreground">{t("media:model")}</label>
+  const renderModelPicker = (compact = false) => (
+    <section className={compact ? "min-w-0 max-w-full" : "space-y-3"}>
+      {!compact && <div className="text-ui-sm font-medium text-foreground">{t("media:model")}</div>}
       {modelsError && (
         <div className="flex items-center gap-2">
           <p className="text-ui-sm text-destructive">{modelsError}</p>
@@ -631,10 +716,16 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
         <Menu>
           <MenuTrigger
             render={
-              <Button variant="outline" size="default" className="text-ui w-full justify-start">
-                {selectedModel
-                  ? `${selectedModel.providerName} · ${selectedModel.name} (${selectedModel.status === "available" ? t("media:statusAvailable") : selectedModel.status === "listed" ? t("media:listed") : t("media:statusUnavailable")})`
-                  : t("media:noModels")}
+              <Button
+                variant={compact ? "ghost" : "outline"}
+                size={compact ? "sm" : "default"}
+                className={compact ? "max-w-full px-2 sm:max-w-64" : "text-ui w-full justify-start"}
+              >
+                <span className="truncate">
+                  {selectedModel
+                    ? `${selectedModel.providerName} · ${selectedModel.name} (${selectedModel.status === "available" ? t("media:statusAvailable") : selectedModel.status === "listed" ? t("media:listed") : t("media:statusUnavailable")})`
+                    : t("media:noModels")}
+                </span>
               </Button>
             }
           />
@@ -670,16 +761,16 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
   );
 
   const generationSettingsControl = selectedModel ? (
-    <section className="grid gap-4 rounded-2xl border border-[var(--color-border)] bg-background p-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
       {kind === "image" ? (
         <label
-          className="flex min-w-0 flex-col gap-1.5 text-ui-xs font-medium"
+          className="flex min-w-0 items-center gap-1 text-ui-xs text-muted-foreground"
           htmlFor="studio-image-size"
         >
           {t("media:imageSize")}
           <select
             id="studio-image-size"
-            className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-background px-3 text-ui-sm"
+            className="h-7 min-w-0 max-w-32 rounded-md border border-border bg-background px-1 text-ui-xs text-foreground"
             value={generationOptions.size}
             onChange={(event) =>
               setGenerationOptions((current) => ({ ...current, size: event.target.value }))
@@ -697,13 +788,13 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
       {kind === "video" ? (
         <>
           <label
-            className="flex min-w-0 flex-col gap-1.5 text-ui-xs font-medium"
+            className="flex min-w-0 items-center gap-1 text-ui-xs text-muted-foreground"
             htmlFor="studio-video-resolution"
           >
             {t("media:videoResolution")}
             <select
               id="studio-video-resolution"
-              className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-background px-3 text-ui-sm"
+              className="h-7 min-w-0 max-w-32 rounded-md border border-border bg-background px-1 text-ui-xs text-foreground"
               value={generationOptions.resolution}
               onChange={(event) =>
                 setGenerationOptions((current) => ({ ...current, resolution: event.target.value }))
@@ -718,13 +809,13 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
             </select>
           </label>
           <label
-            className="flex min-w-0 flex-col gap-1.5 text-ui-xs font-medium"
+            className="flex min-w-0 items-center gap-1 text-ui-xs text-muted-foreground"
             htmlFor="studio-video-duration"
           >
             {t("media:videoDuration")}
             <select
               id="studio-video-duration"
-              className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-background px-3 text-ui-sm"
+              className="h-7 min-w-0 max-w-32 rounded-md border border-border bg-background px-1 text-ui-xs text-foreground"
               value={generationOptions.duration}
               onChange={(event) =>
                 setGenerationOptions((current) => ({ ...current, duration: event.target.value }))
@@ -741,13 +832,13 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
         </>
       ) : null}
       <label
-        className="flex min-w-0 flex-col gap-1.5 text-ui-xs font-medium"
+        className="flex min-w-0 items-center gap-1 text-ui-xs text-muted-foreground"
         htmlFor="studio-media-format"
       >
         {t("media:outputFormat")}
         <select
           id="studio-media-format"
-          className="h-9 w-full min-w-0 rounded-lg border border-[var(--color-border)] bg-background px-3 text-ui-sm"
+          className="h-7 min-w-0 max-w-32 rounded-md border border-border bg-background px-1 text-ui-xs text-foreground"
           value={generationOptions.format}
           onChange={(event) =>
             setGenerationOptions((current) => ({ ...current, format: event.target.value }))
@@ -761,28 +852,36 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
           ))}
         </select>
       </label>
-    </section>
+    </div>
   ) : null;
 
-  const voiceFlowControl = (
+  const renderVoiceFlowControl = (target?: WorkflowNode) => (
     <VoiceFlowButton
       transcription={{
         provider: "codex",
         cwd: voiceCwd ?? "/",
       }}
-      onTranscription={(text) => setPrompt((current) => (current ? `${current} ${text}` : text))}
+      onTranscription={(text) => {
+        if (target) {
+          setWorkflowGraph((current) => {
+            const node = current.nodes[target.id];
+            return node
+              ? updateNodePrompt(current, node.id, [node.prompt, text].filter(Boolean).join(" "))
+              : current;
+          });
+        } else setPrompt((current) => (current ? `${current} ${text}` : text));
+      }}
       disabled={busy}
       className="text-ui-sm"
     />
   );
 
   const promptActions = (
-    <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
-      {voiceFlowControl}
+    <div className="ml-auto flex shrink-0 items-center gap-2">
+      {renderVoiceFlowControl(generationTarget)}
       <Button
         variant="default"
-        size="lg"
-        className="px-5 text-ui"
+        size="sm"
         onClick={() => void startGeneration()}
         disabled={!canGenerate}
       >
@@ -932,6 +1031,98 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
     </div>
   );
 
+  const generationFooter = (
+    <footer data-workflow-footer="" className="mx-auto w-full max-w-3xl space-y-2">
+      <div data-workflow-actions="" className="flex flex-wrap items-center justify-center gap-1.5">
+        <Button
+          variant={kind === "image" ? "default" : "outline"}
+          size="sm"
+          aria-pressed={kind === "image"}
+          onClick={() => setKind("image")}
+        >
+          {t("media:image")}
+        </Button>
+        <Button
+          variant={kind === "video" ? "default" : "outline"}
+          size="sm"
+          aria-pressed={kind === "video"}
+          onClick={() => setKind("video")}
+        >
+          {t("media:video")}
+        </Button>
+        <input
+          ref={referenceInputRef}
+          type="file"
+          multiple
+          accept="image/*,video/*,audio/*"
+          className="hidden"
+          onChange={(event) => void handleReferenceUpload(event)}
+        />
+        <Button variant="outline" size="sm" onClick={() => referenceInputRef.current?.click()}>
+          {t("media:attachAssets")}
+        </Button>
+      </div>
+      {attachments.length > 0 && (
+        <div className="flex flex-wrap justify-center gap-1.5">
+          {attachments.map((attachment) => (
+            <div
+              key={attachment.id}
+              className="flex min-w-0 max-w-full items-center gap-1 rounded-full border border-border bg-background pl-3 text-ui-xs"
+            >
+              <span className="truncate">{attachment.name}</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`${t("media:remove")}: ${attachment.name}`}
+                onClick={() => removeAttachment(attachment.id)}
+              >
+                <span aria-hidden>×</span>
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div
+        data-workflow-composer=""
+        className={`min-w-0 rounded-2xl bg-background px-3 py-2 ${COMPOSER_INPUT_SURFACE_CLASS_NAME}`}
+      >
+        <label
+          htmlFor="studio-prompt"
+          className="block truncate px-1 text-ui-xs font-medium text-muted-foreground"
+        >
+          {generationTarget
+            ? t("media:generationTarget", { title: generationTarget.title })
+            : t("media:workspaceGeneration")}
+        </label>
+        <textarea
+          id="studio-prompt"
+          rows={2}
+          className="block max-h-32 min-h-10 w-full resize-y bg-transparent px-1 py-1.5 text-ui outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          value={generationTarget?.prompt ?? prompt}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (generationTarget) handleStoryboardPromptChange(generationTarget.id, value);
+            else setPrompt(value);
+          }}
+          placeholder={
+            kind === "image" ? t("media:promptPlaceholder") : t("media:promptPlaceholderVideo")
+          }
+        />
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-border/60 pt-1.5">
+          {renderModelPicker(true)}
+          {generationSettingsControl}
+          {promptActions}
+        </div>
+      </div>
+      {error && (
+        <p role="alert" className="text-ui-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </footer>
+  );
+
   return (
     <>
       {!routeMode && (
@@ -1039,71 +1230,15 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
             <div className="rounded-2xl border border-[var(--color-border)] bg-card p-4 shadow-sm sm:p-6 lg:p-8">
               {activeTab === "workflow" && (
                 <div className="space-y-6 sm:space-y-8">
-                  <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:gap-8">
-                    <section className="space-y-5 rounded-2xl border border-[var(--color-border)] bg-background p-4 sm:p-5">
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <Button
-                          variant={kind === "image" ? "default" : "outline"}
-                          size="default"
-                          onClick={() => setKind("image")}
-                          aria-pressed={kind === "image"}
-                        >
-                          {t("media:image")}
-                        </Button>
-                        <Button
-                          variant={kind === "video" ? "default" : "outline"}
-                          size="default"
-                          onClick={() => setKind("video")}
-                          aria-pressed={kind === "video"}
-                        >
-                          {t("media:video")}
-                        </Button>
-                        <input
-                          ref={referenceInputRef}
-                          type="file"
-                          multiple
-                          accept="image/*,video/*,audio/*"
-                          className="hidden"
-                          onChange={(e) => void handleReferenceUpload(e)}
-                        />
-                        <Button
-                          variant="outline"
-                          size="default"
-                          className="text-ui-sm"
-                          onClick={() => referenceInputRef.current?.click()}
-                        >
-                          {t("media:importWorkflow")}
-                        </Button>
-                      </div>
-
-                      {modelPicker}
-                    </section>
-
-                    <section className="space-y-4 rounded-2xl border border-[var(--color-border)] bg-background p-4 sm:p-5">
-                      <label className="block text-ui font-medium" htmlFor="studio-prompt">
-                        {t("media:prompt")}
-                      </label>
-                      <textarea
-                        id="studio-prompt"
-                        className="min-h-36 w-full resize-y rounded-xl border border-[var(--color-border)] bg-transparent px-4 py-3 text-ui outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:min-h-44"
-                        value={prompt}
-                        onChange={(e) => setPrompt(e.target.value)}
-                        placeholder={
-                          kind === "image"
-                            ? t("media:promptPlaceholder")
-                            : t("media:promptPlaceholderVideo")
-                        }
-                      />
-                    </section>
-                  </div>
-
-                  {generationSettingsControl}
-
                   <section className="space-y-4">
                     <h2 className="text-ui-lg font-medium">{t("media:workflow")}</h2>
                     <WorkflowGraph
                       value={workflowGraph}
                       onChange={setWorkflowGraph}
+                      selectedNodeId={selectedNode?.id ?? null}
+                      onSelectNodeId={setSelectedNodeId}
+                      expandedControls={generationFooter}
+                      onExpandedChange={setGraphExpanded}
                       assets={workflowAssets}
                       onGenerate={(node, parentAsset) => void handleGenerateNode(node, parentAsset)}
                       onImportFile={(file, kind) => void handleWorkflowImportFile(file, kind)}
@@ -1123,11 +1258,13 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
                         noParent: "—",
                         cycleError: "Cycle",
                         missingParentOutput: "No parent output",
+                        expandWorkspace: t("media:workspaceWide"),
+                        collapseWorkspace: t("media:workspaceNormal"),
                       }}
                     />
                   </section>
 
-                  {error && <p className="text-ui-sm text-destructive">{error}</p>}
+                  {!graphExpanded && generationFooter}
                   {pendingJob && (
                     <section className="space-y-3 rounded-xl border border-[var(--color-border)] p-4 sm:p-5">
                       <p className="text-ui-sm font-medium">{t("media:processing")}</p>
@@ -1144,13 +1281,6 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
                       </Button>
                     </section>
                   )}
-
-                  <footer
-                    data-workflow-footer=""
-                    className="rounded-2xl border border-[var(--color-border)] bg-background px-4 py-5 sm:px-6 sm:py-6"
-                  >
-                    {promptActions}
-                  </footer>
                 </div>
               )}
 
@@ -1174,9 +1304,9 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
                     />
                   </section>
                   <section className="rounded-2xl border border-[var(--color-border)] bg-background p-4 sm:p-6">
-                    {modelPicker}
+                    {renderModelPicker()}
                     <div className="mt-6 flex justify-end border-t border-[var(--color-border)] pt-5">
-                      {voiceFlowControl}
+                      {renderVoiceFlowControl()}
                     </div>
                   </section>
                 </div>
@@ -1302,9 +1432,9 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
                       {t("media:addMedia")}
                     </Button>
                   </div>
-                  {attachments.length === 0 ? (
+                  {attachments.length === 0 && generatedAssets.length === 0 ? (
                     <p className="text-ui-sm text-muted-foreground">{t("media:emptyAssets")}</p>
-                  ) : (
+                  ) : attachments.length > 0 ? (
                     <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
                       {attachments.map((attachment) => (
                         <div
@@ -1350,7 +1480,9 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
                         </div>
                       ))}
                     </div>
-                  )}
+                  ) : null}
+                  {generatedAssets.length > 0 &&
+                    renderGeneratedAssetGallery(generatedAssets, t("media:emptyAssets"))}
                 </div>
               )}
 
@@ -1369,46 +1501,60 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
                   {activeGenerationCount === 0 && (
                     <p className="text-ui-sm text-muted-foreground">{t("media:ready")}</p>
                   )}
-                  {busy && (
-                    <section className="space-y-2 rounded-xl border border-[var(--color-border)] p-3">
-                      <p className="text-ui-sm font-medium">{t("media:generating")}</p>
-                      {selectedModel && (
-                        <p className="text-ui-xs text-muted-foreground">
-                          {selectedModel.providerName} · {selectedModel.name}
-                        </p>
-                      )}
-                    </section>
+                  {generationStorageFailed && (
+                    <p role="status" className="text-ui-sm text-destructive">
+                      {t("media:historyStorageFailed")}
+                    </p>
                   )}
-                  {busyNodeIdsList.map((nodeId) => (
+                  {generations.map((generation) => (
                     <section
-                      key={nodeId}
+                      key={generation.id}
                       className="space-y-2 rounded-xl border border-[var(--color-border)] p-3"
                     >
-                      <p className="text-ui-sm font-medium">{t("media:generating")}</p>
-                      <p className="text-ui-xs text-muted-foreground">
-                        {workflowGraph.nodes[nodeId]?.title ?? nodeId}
-                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-ui-sm font-medium">
+                          {t(
+                            generation.status === "submitting"
+                              ? "media:generating"
+                              : generation.status === "failed"
+                                ? "media:failed"
+                                : generation.status === "completed"
+                                  ? "media:completed"
+                                  : generation.status === "processing"
+                                    ? "media:processing"
+                                    : "media:unknown",
+                          )}
+                        </p>
+                        <time
+                          className="text-ui-xs text-muted-foreground"
+                          dateTime={generation.createdAt}
+                        >
+                          {new Date(generation.createdAt).toLocaleString()}
+                        </time>
+                      </div>
+                      <p className="text-ui-xs text-muted-foreground">{generation.modelLabel}</p>
+                      {generation.prompt && (
+                        <p className="text-ui-sm wrap-break-word whitespace-pre-wrap">
+                          {generation.prompt}
+                        </p>
+                      )}
+                      {generation.message && (
+                        <p className="text-ui-xs wrap-break-word text-muted-foreground">
+                          {generation.message}
+                        </p>
+                      )}
+                      {generation.status === "processing" && generation.jobId && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void refreshProcessing(generation)}
+                          disabled={refreshingIds.has(generation.id)}
+                        >
+                          {t("media:refresh")}
+                        </Button>
+                      )}
                     </section>
                   ))}
-                  {pendingJob && (
-                    <section className="space-y-2 rounded-xl border border-[var(--color-border)] p-3">
-                      <p className="text-ui-sm font-medium">{t("media:processing")}</p>
-                      <p className="text-ui-xs break-all text-muted-foreground">
-                        {pendingJob.jobId}
-                      </p>
-                      <p className="text-ui-xs text-muted-foreground">
-                        {pendingJob.kind} · {pendingJob.modelId}
-                      </p>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="text-ui-sm"
-                        onClick={() => void refreshProcessing()}
-                      >
-                        {t("media:refresh")}
-                      </Button>
-                    </section>
-                  )}
                   {error && <p className="text-ui-sm text-destructive">{error}</p>}
                 </div>
               )}

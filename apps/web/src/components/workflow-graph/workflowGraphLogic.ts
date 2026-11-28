@@ -1,4 +1,19 @@
+import { LUT_FILTERS, type LutPreset } from "../media-editor/mediaEditorLogic";
+
 export type WorkflowNodeKind = "reference" | "generation";
+
+export interface WorkflowGenerationOptions {
+  size: string;
+  resolution: string;
+  duration: string;
+  format: string;
+}
+
+export interface WorkflowGenerationSettings {
+  kind: "image" | "video" | "audio";
+  modelKey: string | null;
+  options: WorkflowGenerationOptions;
+}
 
 export interface WorkflowVariant {
   id: string;
@@ -12,6 +27,10 @@ export interface WorkflowNode {
   title: string;
   x: number;
   y: number;
+  width?: number;
+  height?: number;
+  previewPreset?: LutPreset;
+  generationSettings?: WorkflowGenerationSettings;
   parentId: string | null;
   prompt: string;
   variants: WorkflowVariant[];
@@ -52,6 +71,16 @@ export interface WorkflowGraphLabels {
   noParent: string;
   cycleError: string;
   missingParentOutput: string;
+  expandWorkspace: string;
+  collapseWorkspace: string;
+  move: string;
+  resize: string;
+  disconnect: string;
+  previewColor: string;
+  previewOnly: string;
+  downloadOriginal: string;
+  dropMedia: string;
+  previewPresets: Record<LutPreset, string>;
 }
 
 export const defaultWorkflowGraphLabels: WorkflowGraphLabels = {
@@ -70,7 +99,97 @@ export const defaultWorkflowGraphLabels: WorkflowGraphLabels = {
   noParent: "No parent",
   cycleError: "This connection would create a cycle",
   missingParentOutput: "Parent node has no selected output",
+  expandWorkspace: "Expand workspace",
+  collapseWorkspace: "Close expanded workspace",
+  move: "Move",
+  resize: "Resize",
+  disconnect: "Disconnect",
+  previewColor: "Preview color preset",
+  previewOnly: "Preview only. Generation and downloads use the original media.",
+  downloadOriginal: "Download original",
+  dropMedia: "Drop image or video to create reference",
+  previewPresets: {
+    none: "Original",
+    cinema: "Cinema",
+    warm: "Warm",
+    cool: "Cool",
+    mono: "Monochrome",
+  },
 };
+
+export const DEFAULT_NODE_WIDTH = 296;
+export const MIN_NODE_WIDTH = 240;
+export const MIN_NODE_HEIGHT = 224;
+const MAX_NODE_SIZE = 1200;
+
+function normalizeNodeSize(size: number | undefined, min: number): number | undefined {
+  return typeof size === "number" && Number.isFinite(size)
+    ? Math.min(MAX_NODE_SIZE, Math.max(min, Math.round(size)))
+    : undefined;
+}
+
+export function getNodeSize(node: WorkflowNode): { width: number; height: number | undefined } {
+  return {
+    width: normalizeNodeSize(node.width, MIN_NODE_WIDTH) ?? DEFAULT_NODE_WIDTH,
+    height: normalizeNodeSize(node.height, MIN_NODE_HEIGHT),
+  };
+}
+
+export function resizeNode(
+  state: WorkflowGraphState,
+  nodeId: string,
+  width: number,
+  height: number,
+): WorkflowGraphState {
+  const node = state.nodes[nodeId];
+  if (!node) return state;
+  const size = getNodeSize(node);
+  const nextWidth = normalizeNodeSize(width, MIN_NODE_WIDTH) ?? size.width;
+  const nextHeight = normalizeNodeSize(height, MIN_NODE_HEIGHT) ?? size.height;
+  if (nextWidth === size.width && nextHeight === size.height) return state;
+  return {
+    ...state,
+    nodes: {
+      ...state.nodes,
+      [nodeId]: {
+        ...node,
+        width: nextWidth,
+        ...(nextHeight !== undefined && { height: nextHeight }),
+      },
+    },
+  };
+}
+
+export function setNodePreviewPreset(
+  state: WorkflowGraphState,
+  nodeId: string,
+  previewPreset: string,
+): WorkflowGraphState {
+  const node = state.nodes[nodeId];
+  if (
+    !node ||
+    !Object.hasOwn(LUT_FILTERS, previewPreset) ||
+    (node.previewPreset ?? "none") === previewPreset
+  )
+    return state;
+  return {
+    ...state,
+    nodes: { ...state.nodes, [nodeId]: { ...node, previewPreset: previewPreset as LutPreset } },
+  };
+}
+
+export function getAssetPreviewKind(asset: WorkflowAsset): "image" | "video" | null {
+  const mime = (asset.type || /^data:([^;,]+)/i.exec(asset.url)?.[1] || "").toLowerCase();
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("video/")) return "video";
+  if (mime && mime !== "application/octet-stream") return null;
+  const path = asset.url.split(/[?#]/, 1)[0] ?? "";
+  for (const name of [path, asset.name ?? ""]) {
+    if (/\.(png|jpe?g|gif|webp|avif|svg|bmp|ico)$/i.test(name)) return "image";
+    if (/\.(mp4|webm|ogv|mov|m4v)$/i.test(name)) return "video";
+  }
+  return null;
+}
 
 export interface AddNodeInput {
   id?: string;
@@ -84,6 +203,7 @@ export interface AddNodeInput {
 
 export interface AddChildInput extends AddNodeInput {
   kind?: WorkflowNodeKind;
+  generationSettings?: WorkflowGenerationSettings;
 }
 
 type IdFactory = () => string;
@@ -184,9 +304,10 @@ export function addChild(
     id,
     kind,
     title: normalizeTitle(input.title, fallback),
-    x: input.x ?? (parent ? parent.x + 340 : 48),
+    x: input.x ?? (parent ? parent.x + getNodeSize(parent).width + 44 : 48),
     y: input.y ?? (parent ? parent.y : 48),
     parentId: kind === "reference" ? null : parentId,
+    ...(input.generationSettings ? { generationSettings: input.generationSettings } : {}),
     prompt: input.prompt ?? "",
     variants: (input.variants ?? []).map((variant) => ({ ...variant })),
     selectedVariantId: input.selectedVariantId ?? input.variants?.[0]?.id ?? null,
@@ -268,12 +389,7 @@ export function moveNode(
   const nextX = Number.isFinite(x) ? x : node.x;
   const nextY = Number.isFinite(y) ? y : node.y;
   if (node.x === nextX && node.y === nextY) return state;
-  const next = cloneState(state);
-  const target = next.nodes[nodeId];
-  if (!target) return state;
-  target.x = nextX;
-  target.y = nextY;
-  return next;
+  return { ...state, nodes: { ...state.nodes, [nodeId]: { ...node, x: nextX, y: nextY } } };
 }
 
 export function updateNodePrompt(

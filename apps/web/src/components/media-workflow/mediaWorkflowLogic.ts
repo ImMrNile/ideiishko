@@ -69,9 +69,12 @@ export function canStartGeneration(input: {
   );
 }
 
-export function assetsFromGeneration(result: MediaGenerationResult): MediaWorkflowAsset[] {
+export function assetsFromGeneration(
+  result: MediaGenerationResult,
+  generationId = result.jobId,
+): MediaWorkflowAsset[] {
   return result.assets.map((asset, index) => ({
-    id: `${result.jobId}:${index}`,
+    id: `${generationId}:${index}`,
     kind: asset.kind,
     mimeType: asset.mimeType,
     url: asset.url,
