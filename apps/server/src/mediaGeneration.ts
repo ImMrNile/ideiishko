@@ -614,11 +614,11 @@ export async function probeOpenAiTextModel(
   const payload = record(responsePayload(response));
   if (!payload?.error && QUEUED_STATUS.test(text(payload?.status)?.toLowerCase() ?? ""))
     return "queued";
+  if (payload?.error) throw new Error("Provider returned an error during the model check");
   const choice = Array.isArray(payload?.choices) ? record(payload.choices[0]) : undefined;
   const returnedModel = text(payload?.model);
-  return !payload?.error &&
-    (!returnedModel || returnedModel === modelId) &&
-    text(record(choice?.message)?.content)?.toLowerCase().replace(/[.!]$/u, "") === "ok"
+  return (!returnedModel || returnedModel === modelId) &&
+    Boolean(text(record(choice?.message)?.content))
     ? "succeeded"
     : "unconfirmed";
 }

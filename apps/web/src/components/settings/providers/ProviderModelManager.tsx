@@ -72,6 +72,7 @@ export function ProviderModelManager({
   const [expandedInstanceId, setExpandedInstanceId] = useState<ProviderInstanceId | null>();
   const [refreshing, setRefreshing] = useState(false);
   const checking = useModelHealthStore((state) => state.runningKey);
+  const activeKeys = useModelHealthStore((state) => state.activeKeys);
   const autoCheck = useModelHealthStore((state) => state.autoCheck);
   const setAutoCheck = useModelHealthStore((state) => state.setAutoCheck);
   const [checkFailed, setCheckFailed] = useState(false);
@@ -289,11 +290,12 @@ export function ProviderModelManager({
         modelRows.map(({ instance, kind, id, name, vision, key, sample }) => {
           const tone = getModelHealthTone(sample);
           const status =
-            sample?.status === "rateLimited"
-              ? "rateLimited"
-              : sample?.status === "queued"
-                ? "queued"
-                : tone;
+            sample?.status === "rateLimited" ||
+            sample?.status === "queued" ||
+            sample?.status === "unconfirmed" ||
+            sample?.status === "unsupported"
+              ? sample.status
+              : tone;
           return (
             <div
               key={key}
@@ -344,7 +346,7 @@ export function ProviderModelManager({
                   disabled={checking !== null}
                   onClick={() => void check(instance.instanceId, kind, id, key)}
                 >
-                  {t(checking === key ? "settings:checkingSetup" : "settings:checkModel")}
+                  {t(activeKeys.includes(key) ? "settings:checkingSetup" : "settings:checkModel")}
                 </Button>
               ) : null}
             </div>

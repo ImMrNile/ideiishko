@@ -503,6 +503,37 @@ describe("useProviderModelCatalog", () => {
     ).toBe(false);
   });
 
+  it("does not borrow IISHKO models while a custom Pi account is discovering", () => {
+    const instanceId = "pi_ikham";
+    mocks.useAppSettings.mockReturnValue({
+      settings: {
+        ...SETTINGS,
+        providerInstances: { [instanceId]: { driver: "pi", displayName: "ikham" } },
+      },
+      serverSettings: DEFAULT_SERVER_SETTINGS,
+    });
+    const read = () =>
+      readCatalogRenders({
+        selectedProvider: "pi",
+        selectedProviderInstanceId: instanceId,
+        discoveryEnabled: true,
+      }).at(-1);
+    expect(read()?.modelOptionsByProviderInstance[instanceId]).toEqual([]);
+    instanceModelQueries.set(instanceId, {
+      data: {
+        models: [{ slug: "openai-compatible-pi_ikham/own-model", name: "Own model" }],
+        cached: false,
+      },
+      isError: false,
+      isFetching: false,
+      isLoading: false,
+      isPlaceholderData: false,
+    });
+    expect(read()?.modelOptionsByProviderInstance[instanceId]?.map(({ slug }) => slug)).toEqual([
+      "openai-compatible-pi_ikham/own-model",
+    ]);
+  });
+
   it("filters disabled models only in the owning provider instance", () => {
     const customInstanceId = "cursor-work";
     mocks.useAppSettings.mockReturnValue({

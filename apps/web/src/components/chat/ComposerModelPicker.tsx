@@ -396,7 +396,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     instanceId: string,
   ): ReadonlyArray<ProviderModelOption> =>
     props.modelOptionsByProviderInstance?.[instanceId as ProviderInstanceId] ??
-    props.modelOptionsByProvider[provider];
+    (provider === "pi" && instanceId !== "pi" ? [] : props.modelOptionsByProvider[provider]);
 
   // Starred presets mix accounts, so each names its own once a provider has several.
   const accountLabelFor = (instanceId: string) => {

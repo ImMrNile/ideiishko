@@ -170,11 +170,12 @@ describe("account model health order", () => {
       "fastest",
       "slower-healthy",
       "slow",
-      "not-checked",
       "unconfirmed",
+      "not-checked",
       "failed",
     ]);
-    expect(rows[3]?.health).toBeUndefined();
+    expect(rows[3]?.health?.status).toBe("unconfirmed");
+    expect(rows[4]?.health).toBeUndefined();
     expect(rows[5]).toMatchObject({ selectableModel: "failed", selected: true });
   });
 });

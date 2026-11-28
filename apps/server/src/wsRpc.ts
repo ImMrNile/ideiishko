@@ -1338,8 +1338,7 @@ const makeWsRpcHandlersLayer = () =>
         const entries = settings.providerInstances.pi?.environment ?? [];
         return Object.fromEntries(entries.map((entry) => [entry.name, entry.value ?? ""]));
       };
-      let modelCheckActive = false;
-      let modelCheckFinishedAt = 0;
+      const activeModelChecks = new Set<string>();
       const telegramModelPort = makeTelegramModelPort({
         readSettings: () => Effect.runPromise(serverSettings.getSettings),
         discoverText: (input, signal) =>
@@ -3303,22 +3302,30 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(
             Effect.gen(function* () {
               yield* requireWsOwnerSession;
-              if (modelCheckActive || Date.now() - modelCheckFinishedAt < 3000) {
-                return yield* Effect.fail(new Error("A model check is running or cooling down."));
-              }
               return yield* Effect.promise(async (signal) => {
-                modelCheckActive = true;
+                const key = JSON.stringify([input.instanceId, input.kind, input.modelId]);
+                if (activeModelChecks.size >= 4 || activeModelChecks.has(key)) {
+                  return { status: "rateLimited" as const, elapsedMs: 0 };
+                }
+                activeModelChecks.add(key);
                 const discoverySignal = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
                 let started: number | undefined;
                 try {
-                  const catalog = await telegramModelPort.listModels(discoverySignal);
+                  const catalog = await telegramModelPort.listModels(discoverySignal, input);
                   const model = catalog.models.find(
                     (model) =>
                       model.instanceId === input.instanceId &&
                       model.kind === input.kind &&
                       model.modelId === input.modelId,
                   );
-                  if (!model?.checkable) return { status: "unsupported" as const, elapsedMs: 0 };
+                  if (!model?.checkable)
+                    return {
+                      status:
+                        !model && catalog.incomplete
+                          ? ("unknown" as const)
+                          : ("unsupported" as const),
+                      elapsedMs: 0,
+                    };
                   const probeSignal = AbortSignal.any([signal, AbortSignal.timeout(27_000)]);
                   started = performance.now();
                   const status = await telegramModelPort.checkModel(model, probeSignal);
@@ -3335,8 +3342,7 @@ const makeWsRpcHandlersLayer = () =>
                     elapsedMs: started === undefined ? 0 : Math.round(performance.now() - started),
                   } as const;
                 } finally {
-                  modelCheckActive = false;
-                  modelCheckFinishedAt = Date.now();
+                  activeModelChecks.delete(key);
                 }
               });
             }),

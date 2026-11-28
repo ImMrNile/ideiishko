@@ -190,12 +190,13 @@ describe("media generation", () => {
 
   it.each([
     [200, { model: "target", choices: [{ message: { content: "OK" } }] }, "succeeded"],
+    [200, { model: "target", choices: [{ message: { content: "OK, ready." } }] }, "succeeded"],
     [200, { model: "fallback", choices: [{ message: { content: "OK" } }] }, "unconfirmed"],
     [200, { choices: [{ message: { content: "" } }] }, "unconfirmed"],
     [200, { status: "queued", choices: [{ message: { content: "OK" } }] }, "queued"],
     [202, {}, "queued"],
   ])(
-    "checks exact text response without tools or redirects (HTTP %i)",
+    "checks for a text response without tools or redirects (HTTP %i)",
     async (status, body, outcome) => {
       const request = vi.fn(async (_input: OutboundHttpRequest) => response(status, body));
       await expect(

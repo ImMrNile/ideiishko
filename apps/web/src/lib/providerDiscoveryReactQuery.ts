@@ -591,6 +591,7 @@ export function providerModelsQueryOptions(input: {
     // 5min), so it refetches on focus and, where the renderer's timers allow,
     // on an interval while observed to pick up catalog changes.
     ...(input.provider === "droid" ? { refetchOnWindowFocus: false } : {}),
+    ...(input.provider === "pi" ? { refetchOnMount: false, refetchOnWindowFocus: false } : {}),
     ...(input.provider === "omp"
       ? { refetchOnWindowFocus: true, refetchIntervalInBackground: true }
       : {}),
@@ -604,7 +605,7 @@ export function providerModelsQueryOptions(input: {
     // genuine `isLoading` pending state and the catalog renders the loading
     // skeleton instead. Other providers keep the placeholder to suppress
     // refetch flicker against their static catalogs.
-    ...(input.provider !== "omp"
+    ...(input.provider !== "omp" && input.provider !== "pi"
       ? { placeholderData: (previous) => previous ?? EMPTY_MODELS_RESULT }
       : {}),
   });

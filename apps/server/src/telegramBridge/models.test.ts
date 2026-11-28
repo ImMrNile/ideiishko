@@ -85,6 +85,17 @@ it("keeps catalog discovery read-only and routes a check to exactly the selected
   ]);
   expect(probeOpenAiText).not.toHaveBeenCalled();
   expect(generateMedia).not.toHaveBeenCalled();
+  discoverText.mockClear();
+  discoverMedia.mockClear();
+  const scoped = await port.listModels(signal, { instanceId, kind: "text" });
+  expect(discoverText).toHaveBeenCalledExactlyOnceWith(
+    { provider: "pi", instanceId, refresh: "if-stale" },
+    signal,
+  );
+  expect(discoverMedia).not.toHaveBeenCalled();
+  expect(
+    scoped.models.every((model) => model.instanceId === instanceId && model.kind === "text"),
+  ).toBe(true);
   const [text, clip, edit] = catalog.models;
   await expect(port.checkModel(text!, signal)).resolves.toBe("succeeded");
   expect(probeOpenAiText).toHaveBeenCalledExactlyOnceWith(settings, instanceId, "vendor/chat", {

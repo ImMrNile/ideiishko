@@ -27,6 +27,33 @@ const sample = (status: ModelHealthSample["status"], elapsedMs: number) => ({
 });
 
 describe("model checks", () => {
+  it("starts four checks together and keeps going after one request fails", async () => {
+    const targets = Array.from({ length: 6 }, (_, index) => ({
+      key: String(index),
+      input: {
+        instanceId: ProviderInstanceId.makeUnsafe("pi"),
+        modelId: String(index),
+        kind: "text" as const,
+      },
+    }));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    checkModel.mockImplementation(async ({ modelId }) => {
+      await gate;
+      if (modelId === "0") throw new Error("Disconnected");
+      return { status: "succeeded", elapsedMs: 20 };
+    });
+    const run = refreshModelHealth(targets);
+    expect(checkModel).toHaveBeenCalledTimes(4);
+    expect(useModelHealthStore.getState().activeKeys).toHaveLength(4);
+    release();
+    await expect(run).rejects.toThrow("Some model checks");
+    expect(checkModel).toHaveBeenCalledTimes(6);
+    expect(useModelHealthStore.getState().results["5"]?.status).toBe("succeeded");
+    expect(useModelHealthStore.getState().activeKeys).toEqual([]);
+  });
   it("permits manual checks with automation off and throttles automatic passes to two hours", async () => {
     vi.useFakeTimers();
     const targets = [
@@ -63,9 +90,9 @@ describe("model checks", () => {
       sample("succeeded", 200),
     ];
     expect(samples.toSorted(compareModelHealth).map(({ elapsedMs }) => elapsedMs)).toEqual([
-      200, 500, 9_000, 10, 100, 100,
+      200, 500, 9_000, 100, 10, 100,
     ]);
-    expect(getModelHealthTone(sample("queued", 100))).toBe("unknown");
+    expect(getModelHealthTone(sample("queued", 100))).toBe("slow");
     expect(getModelHealthTone(sample("failed", 100))).toBe("failed");
   });
 });

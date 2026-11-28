@@ -638,14 +638,17 @@ export function useProviderModelCatalog(input: {
         instance.provider === selectedProvider && instance.instanceId === selectedInstanceId
           ? modelHintByProvider?.[instance.provider]
           : null;
+      const discovery = dynamicModelsByProviderInstance[instance.instanceId];
+      const accountOnly =
+        instance.provider === "pi" &&
+        (instance.instanceId !== "pi" || Boolean(discovery?.models.length));
       const staticOptions = getAppModelOptions(
         instance.provider,
         customModels,
         instance.provider === "omp" && selectedModelHint?.trim().startsWith("role:")
           ? null
           : selectedModelHint,
-      );
-      const discovery = dynamicModelsByProviderInstance[instance.instanceId];
+      ).filter((option) => !accountOnly || customModels.includes(option.slug));
       const dynamicModels = discovery?.models;
       const hasCodexCatalog =
         instance.provider === "codex" &&

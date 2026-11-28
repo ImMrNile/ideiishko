@@ -234,7 +234,9 @@ function resolveModelOptionsForProviderInstance(input: {
 }): ReadonlyArray<ProviderModelOption> {
   return (
     input.modelOptionsByProviderInstance?.[input.instanceId] ??
-    input.modelOptionsByProvider[input.provider]
+    (input.provider === "pi" && input.instanceId !== "pi"
+      ? []
+      : input.modelOptionsByProvider[input.provider])
   );
 }
 

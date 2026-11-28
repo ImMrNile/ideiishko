@@ -14,11 +14,18 @@ export const modelHealthKey = (instanceId: string, kind: string, modelId: string
 
 export const MODEL_HEALTH_INTERVAL = 2 * 60 * 60 * 1000;
 export const MODEL_HEALTH_BATCH_LIMIT = 12;
+export const MODEL_HEALTH_CONCURRENCY = 4;
 export type ModelHealthTarget = { key: string; input: ProviderCheckModelInput };
 
 export function getModelHealthTone(sample?: ModelHealthSample): ModelHealthTone {
   if (sample?.status === "succeeded") return sample.elapsedMs >= 8_000 ? "slow" : "healthy";
-  if (sample?.status === "rateLimited") return "slow";
+  if (
+    sample?.status === "rateLimited" ||
+    sample?.status === "queued" ||
+    sample?.status === "unconfirmed" ||
+    (sample?.status === "unknown" && sample.elapsedMs >= 24_000)
+  )
+    return "slow";
   if (sample?.status === "failed") return "failed";
   return "unknown";
 }
@@ -43,6 +50,7 @@ export const useModelHealthStore = create<{
   autoCheck: boolean;
   lastAutoCheck: number;
   runningKey: string | null;
+  activeKeys: readonly string[];
   setAutoCheck: (enabled: boolean) => void;
   record: (key: string, result: ProviderCheckModelResult) => void;
 }>()(
@@ -52,6 +60,7 @@ export const useModelHealthStore = create<{
       autoCheck: false,
       lastAutoCheck: 0,
       runningKey: null,
+      activeKeys: [],
       setAutoCheck: (autoCheck) => set({ autoCheck }),
       record: (key, result) =>
         set(({ results }) => ({
@@ -92,7 +101,6 @@ export function pickModelHealthTargets(
   results: Record<string, ModelHealthSample>,
 ) {
   return [...new Map(targets.map((target) => [target.key, target])).values()]
-    .filter(({ key }) => results[key]?.status !== "unsupported")
     .toSorted((a, b) => (results[a.key]?.checkedAt ?? 0) - (results[b.key]?.checkedAt ?? 0))
     .slice(0, MODEL_HEALTH_BATCH_LIMIT);
 }
@@ -117,12 +125,26 @@ export async function refreshModelHealth(
     ...(automatic ? { lastAutoCheck: Date.now() } : {}),
   });
   try {
-    for (const [index, { key, input }] of batch.entries()) {
-      if (index > 0) await new Promise<void>((resolve) => setTimeout(resolve, 3_200));
-      if (automatic && !useModelHealthStore.getState().autoCheck) break;
-      useModelHealthStore.setState({ runningKey: key });
-      store.record(key, await api.checkModel(input));
-    }
+    let next = 0;
+    let rejected = false;
+    await Promise.all(
+      Array.from({ length: Math.min(batch.length, MODEL_HEALTH_CONCURRENCY) }, async () => {
+        while (next < batch.length && (!automatic || useModelHealthStore.getState().autoCheck)) {
+          const { key, input } = batch[next++]!;
+          useModelHealthStore.setState(({ activeKeys }) => ({ activeKeys: [...activeKeys, key] }));
+          try {
+            store.record(key, await api.checkModel!(input));
+          } catch {
+            rejected = true;
+          } finally {
+            useModelHealthStore.setState(({ activeKeys }) => ({
+              activeKeys: activeKeys.filter((active) => active !== key),
+            }));
+          }
+        }
+      }),
+    );
+    if (rejected) throw new Error("Some model checks could not be completed");
   } finally {
     useModelHealthStore.setState({ runningKey: null });
   }

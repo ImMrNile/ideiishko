@@ -121,13 +121,18 @@ function mediaInput(model: MediaModelDescriptor) {
 
 export function makeTelegramModelPort(deps: TelegramModelDeps) {
   return {
-    listModels: async (signal: AbortSignal): Promise<TelegramCatalog> => {
+    listModels: async (
+      signal: AbortSignal,
+      scope?: Pick<TelegramModel, "instanceId" | "kind">,
+    ): Promise<TelegramCatalog> => {
       const settings = await deps.readSettings();
       signal.throwIfAborted();
-      const instances = deriveProviderInstances(settings).filter((instance) => instance.enabled);
+      const instances = deriveProviderInstances(settings).filter(
+        (instance) => instance.enabled && (!scope || instance.instanceId === scope.instanceId),
+      );
       const [text, media] = await Promise.all([
         Promise.all(
-          instances.map(async (instance) => {
+          (scope && scope.kind !== "text" ? [] : instances).map(async (instance) => {
             const catalog = await deps
               .discoverText(
                 { provider: instance.driver, instanceId: instance.instanceId, refresh: "if-stale" },
@@ -137,10 +142,12 @@ export function makeTelegramModelPort(deps: TelegramModelDeps) {
             return { instance, catalog };
           }),
         ),
-        (deps.discoverMedia ?? listMediaModels)(settings, {
-          signal,
-          useGatewaySession: true,
-        }).catch(() => undefined),
+        scope?.kind === "text"
+          ? Promise.resolve({ models: [], errors: [] })
+          : (deps.discoverMedia ?? listMediaModels)(settings, {
+              signal,
+              useGatewaySession: true,
+            }).catch(() => undefined),
       ]);
       signal.throwIfAborted();
       const models = new Map<string, TelegramModel>();
