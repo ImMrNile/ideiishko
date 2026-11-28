@@ -9,7 +9,7 @@ import { useMemo, useState } from "react";
 import { getProviderInstanceOptions, type AppSettingsBinding } from "~/appSettings";
 import { useProviderModelCatalog } from "~/hooks/useProviderModelCatalog";
 import { useTranslation } from "~/i18n";
-import { ensureNativeApi } from "~/nativeApi";
+import { mediaModelCatalogOptions } from "~/lib/mediaModelCatalog";
 import {
   disabledModelIdsForInstance,
   patchInstanceDisabledModels,
@@ -23,6 +23,7 @@ import {
   getModelHealthTone,
   modelHealthKey,
   MODEL_HEALTH_DOT,
+  refreshModelHealth,
   useModelHealthStore,
 } from "~/lib/modelHealth";
 
@@ -70,10 +71,11 @@ export function ProviderModelManager({
   );
   const [expandedInstanceId, setExpandedInstanceId] = useState<ProviderInstanceId | null>();
   const [refreshing, setRefreshing] = useState(false);
-  const [checking, setChecking] = useState<string | null>(null);
+  const checking = useModelHealthStore((state) => state.runningKey);
+  const autoCheck = useModelHealthStore((state) => state.autoCheck);
+  const setAutoCheck = useModelHealthStore((state) => state.setAutoCheck);
   const [checkFailed, setCheckFailed] = useState(false);
   const results = useModelHealthStore((state) => state.results);
-  const record = useModelHealthStore((state) => state.record);
   const [errorByInstance, setErrorByInstance] = useState<Partial<Record<string, string>>>({});
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   const { runtimeModelsByProviderInstance, instanceModelDiscovery, refreshModels } =
@@ -83,11 +85,7 @@ export function ProviderModelManager({
       cwd: serverConfigQuery.data?.cwd ?? null,
       observeInstanceDiscovery: true,
     });
-  const mediaQuery = useQuery({
-    queryKey: ["provider-media-model-catalog"],
-    queryFn: () => ensureNativeApi().media.listModels({}),
-    staleTime: 30_000,
-  });
+  const mediaQuery = useQuery(mediaModelCatalogOptions());
   const mediaModelsByInstance = new Map<ProviderInstanceId, MediaModelDescriptor[]>();
   for (const model of mediaQuery.data?.models ?? []) {
     const models = mediaModelsByInstance.get(model.providerInstanceId);
@@ -110,16 +108,11 @@ export function ProviderModelManager({
     key: string,
   ) => {
     if (checking) return;
-    setChecking(key);
     setCheckFailed(false);
     try {
-      const api = ensureNativeApi().provider;
-      if (!api.checkModel) throw new Error("Unsupported transport");
-      record(key, await api.checkModel({ instanceId, kind, modelId }));
+      await refreshModelHealth([{ key, input: { instanceId, kind, modelId } }]);
     } catch {
       setCheckFailed(true);
-    } finally {
-      setChecking(null);
     }
   };
 
@@ -196,8 +189,8 @@ export function ProviderModelManager({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-ui-sm text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border px-4 py-3">
+        <p className="min-w-0 flex-[1_1_16rem] text-ui-sm text-muted-foreground">
           {t(
             view === "models"
               ? "settings:modelHealthDescription"
@@ -214,6 +207,45 @@ export function ProviderModelManager({
           {t("settings:refreshModelCatalogs")}
         </Button>
       </div>
+      {view === "models" ? (
+        <div className="flex flex-wrap items-center gap-3 px-3 pb-2">
+          <label className="flex items-center gap-2 text-ui-sm">
+            <input
+              type="checkbox"
+              checked={autoCheck}
+              onChange={(event) => setAutoCheck(event.target.checked)}
+            />
+            {t("settings:modelHealthAuto")}
+          </label>
+          <Button
+            size="sm"
+            disabled={
+              checking !== null ||
+              !modelRows.some(
+                (row) =>
+                  row.kind === "text" &&
+                  !disabledModelIdsForInstance(settings, row.instance.instanceId).has(row.slug),
+              )
+            }
+            onClick={() => {
+              setCheckFailed(false);
+              void refreshModelHealth(
+                modelRows.flatMap(({ instance, kind, id, slug, key }) =>
+                  kind === "text" &&
+                  !disabledModelIdsForInstance(settings, instance.instanceId).has(slug)
+                    ? [{ key, input: { instanceId: instance.instanceId, kind, modelId: id } }]
+                    : [],
+                ),
+              ).catch(() => setCheckFailed(true));
+            }}
+          >
+            {t("settings:modelHealthRefresh")}
+          </Button>
+          <p className="basis-full text-ui-xs text-muted-foreground">
+            {t("settings:modelHealthBatchHint")}
+          </p>
+        </div>
+      ) : null}
 
       {checkFailed ? (
         <p role="alert" className="text-ui-sm text-destructive">
@@ -387,6 +419,9 @@ export function ProviderModelManager({
                       <div className="flex flex-col gap-1.5">
                         {codingModels.map((model) => {
                           const checked = !disabled.has(model.slug);
+                          const tone = getModelHealthTone(
+                            results[modelHealthKey(instance.instanceId, "text", model.slug)],
+                          );
                           return (
                             <label
                               key={model.slug}
@@ -396,6 +431,12 @@ export function ProviderModelManager({
                                 checked={checked}
                                 label={`${instance.label}: ${model.name}`}
                                 onChange={() => toggleModel(instance.instanceId, model.slug)}
+                              />
+                              <span
+                                role="img"
+                                aria-label={t(`settings:modelHealth_${tone}`)}
+                                title={t(`settings:modelHealth_${tone}`)}
+                                className={`size-2 shrink-0 rounded-full ${MODEL_HEALTH_DOT[tone]}`}
                               />
                               <span className="min-w-0 flex-1 truncate text-foreground">
                                 {model.name}
@@ -429,21 +470,32 @@ export function ProviderModelManager({
                           {title}
                         </h4>
                         <div className="flex flex-col gap-1.5">
-                          {models.map((model) => (
-                            <label
-                              key={model.modelId}
-                              className="flex min-w-0 items-center gap-2 text-ui-sm"
-                            >
-                              <ModelCheckbox
-                                checked={!disabled.has(model.modelId)}
-                                label={`${instance.label}: ${model.name}`}
-                                onChange={() => toggleModel(instance.instanceId, model.modelId)}
-                              />
-                              <span className="min-w-0 flex-1 truncate text-foreground">
-                                {model.name}
-                              </span>
-                            </label>
-                          ))}
+                          {models.map((model) => {
+                            const tone = getModelHealthTone(
+                              results[modelHealthKey(instance.instanceId, kind, model.modelId)],
+                            );
+                            return (
+                              <label
+                                key={model.modelId}
+                                className="flex min-w-0 items-center gap-2 text-ui-sm"
+                              >
+                                <ModelCheckbox
+                                  checked={!disabled.has(model.modelId)}
+                                  label={`${instance.label}: ${model.name}`}
+                                  onChange={() => toggleModel(instance.instanceId, model.modelId)}
+                                />
+                                <span
+                                  role="img"
+                                  aria-label={t(`settings:modelHealth_${tone}`)}
+                                  title={t(`settings:modelHealth_${tone}`)}
+                                  className={`size-2 shrink-0 rounded-full ${MODEL_HEALTH_DOT[tone]}`}
+                                />
+                                <span className="min-w-0 flex-1 truncate text-foreground">
+                                  {model.name}
+                                </span>
+                              </label>
+                            );
+                          })}
                         </div>
                       </div>
                     ) : null;

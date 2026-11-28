@@ -25,6 +25,7 @@ import {
 import { AppRailSlotProvider } from "../components/AppRail";
 import { SidebarLeadingControlsDock } from "../components/SidebarHeaderNavigationControls";
 import { resolveSelectableProviderInstanceId, useAppSettings } from "../appSettings";
+import { ModelHealthScheduler } from "../components/settings/providers/ModelHealthScheduler";
 import ShortcutsDialog from "../components/ShortcutsDialog";
 import { RecentViewSwitcher } from "../components/RecentViewSwitcher";
 import { shouldRenderTerminalWorkspace } from "../components/ChatView.logic";
@@ -690,6 +691,7 @@ function ChatRouteLayout() {
   return (
     <ChatShell defaultOpen open={resolvedSidebarOpen} onOpenChange={handleSidebarOpenChange}>
       <ThreadRetentionMaintenanceToast />
+      <ModelHealthScheduler />
       <ChatRouteGlobalShortcuts />
       <AppRailSlotProvider value={railSlot}>
         {isMobile ? <MobileAppNavigationIsland /> : null}

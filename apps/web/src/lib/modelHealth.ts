@@ -1,4 +1,5 @@
-import type { ProviderCheckModelResult } from "@iishko/contracts";
+import type { ProviderCheckModelInput, ProviderCheckModelResult } from "@iishko/contracts";
+import { ensureNativeApi } from "~/nativeApi";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -10,6 +11,10 @@ export type ModelHealthSample = ProviderCheckModelResult & {
 export type ModelHealthTone = "healthy" | "slow" | "unknown" | "failed";
 export const modelHealthKey = (instanceId: string, kind: string, modelId: string) =>
   JSON.stringify([instanceId, kind, modelId]);
+
+export const MODEL_HEALTH_INTERVAL = 2 * 60 * 60 * 1000;
+export const MODEL_HEALTH_BATCH_LIMIT = 12;
+export type ModelHealthTarget = { key: string; input: ProviderCheckModelInput };
 
 export function getModelHealthTone(sample?: ModelHealthSample): ModelHealthTone {
   if (sample?.status === "succeeded") return sample.elapsedMs >= 8_000 ? "slow" : "healthy";
@@ -35,11 +40,19 @@ export const MODEL_HEALTH_DOT: Record<ModelHealthTone, string> = {
 
 export const useModelHealthStore = create<{
   results: Record<string, ModelHealthSample>;
+  autoCheck: boolean;
+  lastAutoCheck: number;
+  runningKey: string | null;
+  setAutoCheck: (enabled: boolean) => void;
   record: (key: string, result: ProviderCheckModelResult) => void;
 }>()(
   persist(
     (set) => ({
       results: {},
+      autoCheck: false,
+      lastAutoCheck: 0,
+      runningKey: null,
+      setAutoCheck: (autoCheck) => set({ autoCheck }),
       record: (key, result) =>
         set(({ results }) => ({
           results: Object.fromEntries(
@@ -63,6 +76,54 @@ export const useModelHealthStore = create<{
           ),
         })),
     }),
-    { name: "iishko-model-health", partialize: ({ results }) => ({ results }) },
+    {
+      name: "iishko-model-health",
+      partialize: ({ results, autoCheck, lastAutoCheck }) => ({
+        results,
+        autoCheck,
+        lastAutoCheck,
+      }),
+    },
   ),
 );
+
+export function pickModelHealthTargets(
+  targets: readonly ModelHealthTarget[],
+  results: Record<string, ModelHealthSample>,
+) {
+  return [...new Map(targets.map((target) => [target.key, target])).values()]
+    .filter(({ key }) => results[key]?.status !== "unsupported")
+    .toSorted((a, b) => (results[a.key]?.checkedAt ?? 0) - (results[b.key]?.checkedAt ?? 0))
+    .slice(0, MODEL_HEALTH_BATCH_LIMIT);
+}
+
+export async function refreshModelHealth(
+  targets: readonly ModelHealthTarget[],
+  automatic = false,
+): Promise<void> {
+  const store = useModelHealthStore.getState();
+  if (
+    store.runningKey !== null ||
+    (automatic && (!store.autoCheck || Date.now() - store.lastAutoCheck < MODEL_HEALTH_INTERVAL))
+  )
+    return;
+  const api = ensureNativeApi().provider;
+  if (!api.checkModel) throw new Error("Model checks are not supported");
+  const batch =
+    automatic || targets.length > 1 ? pickModelHealthTargets(targets, store.results) : targets;
+  if (!batch.length) return;
+  useModelHealthStore.setState({
+    runningKey: batch[0]!.key,
+    ...(automatic ? { lastAutoCheck: Date.now() } : {}),
+  });
+  try {
+    for (const [index, { key, input }] of batch.entries()) {
+      if (index > 0) await new Promise<void>((resolve) => setTimeout(resolve, 3_200));
+      if (automatic && !useModelHealthStore.getState().autoCheck) break;
+      useModelHealthStore.setState({ runningKey: key });
+      store.record(key, await api.checkModel(input));
+    }
+  } finally {
+    useModelHealthStore.setState({ runningKey: null });
+  }
+}

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useRouter } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { mediaModelCatalogOptions } from "~/lib/mediaModelCatalog";
 import { useTranslation } from "~/i18n";
 import { IISHKO_OPEN_STUDIO_EVENT } from "~/components/agentTaskLauncher.logic";
 import { ensureNativeApi } from "~/nativeApi";
@@ -108,9 +110,9 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
   const setKind = useStudioUiStore((state) => state.setKind);
   const prompt = useStudioUiStore((state) => state.prompt);
   const setPrompt = useStudioUiStore((state) => state.setPrompt);
-  const [models, setModels] = useState<ReadonlyArray<MediaModelDescriptor>>([]);
-  const [modelsError, setModelsError] = useState<string | null>(null);
-  const [modelsReloadKey, setModelsReloadKey] = useState(0);
+  const catalog = useQuery(mediaModelCatalogOptions());
+  const models = catalog.data?.models;
+  const modelsError = catalog.isError ? t("media:loadFailed") : catalog.data?.errors[0]?.message;
   const [generationOptions, setGenerationOptions] = useState({
     size: "auto",
     resolution: "auto",
@@ -194,28 +196,9 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
     );
   }, [workflowGraph, workflowAssets]);
 
-  useEffect(() => {
-    let cancelled = false;
-    ensureNativeApi()
-      .media.listModels({})
-      .then((next) => {
-        if (cancelled) return;
-        setModels([...next.models]);
-        setModelsError(next.errors[0]?.message ?? null);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setModels([]);
-        setModelsError(t("media:loadFailed"));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [t, modelsReloadKey]);
-
   const visibleModels = useMemo(
     () =>
-      models.filter(
+      (models ?? []).filter(
         (model) =>
           !disabledModelIdsForInstance(settings, model.providerInstanceId).has(model.modelId),
       ),
@@ -635,16 +618,16 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setModelsReloadKey((value) => value + 1)}
+            onClick={() => void catalog.refetch({ cancelRefetch: false })}
           >
             {t("media:retry")}
           </Button>
         </div>
       )}
-      {models.length === 0 && !modelsError && (
+      {!visibleModels.length && !modelsError && (
         <p className="text-ui-sm text-muted-foreground">{t("media:notConfigured")}</p>
       )}
-      {models.length > 0 && (
+      {visibleModels.length > 0 && (
         <Menu>
           <MenuTrigger
             render={

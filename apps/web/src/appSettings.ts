@@ -64,6 +64,7 @@ import {
 import { ensureNativeApi } from "./nativeApi";
 import { githubInboxQueryKeys } from "./lib/githubInboxQueryOptions";
 import { providerDiscoveryQueryKeys } from "./lib/providerDiscoveryReactQuery";
+import { mediaModelCatalogKey } from "./lib/mediaModelCatalog";
 import {
   invalidateProviderUsageQueries,
   reconcileServerProviderStatuses,
@@ -2991,6 +2992,9 @@ export function useAppSettings() {
           await queryClient
             .invalidateQueries({ queryKey: githubInboxQueryKeys.all })
             .catch(() => undefined);
+        }
+        if (hasOwn(patch, "providerInstances") || hasOwn(patch, "disabledProviders")) {
+          void queryClient.invalidateQueries({ queryKey: mediaModelCatalogKey });
         }
         if (hasOwn(patch, "disabledProviders")) {
           await refreshProvidersAfterEnablementChange();
