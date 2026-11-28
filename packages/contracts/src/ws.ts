@@ -235,6 +235,7 @@ import {
   ProviderGetComposerCapabilitiesInput,
   ProviderListPluginsInput,
   ProviderListModelsInput,
+  ProviderCheckModelInput,
   ProviderListAgentsInput,
   ProviderReadPluginInput,
   ProviderListSkillsInput,
@@ -440,6 +441,7 @@ export const WS_METHODS = {
   providerListPlugins: "provider.listPlugins",
   providerReadPlugin: "provider.readPlugin",
   providerListModels: "provider.listModels",
+  providerCheckModel: "provider.checkModel",
   providerListAgents: "provider.listAgents",
 
   // Account (Iishko account session brokered by the server)
@@ -794,6 +796,7 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.providerListPlugins, ProviderListPluginsInput),
   tagRequestBody(WS_METHODS.providerReadPlugin, ProviderReadPluginInput),
   tagRequestBody(WS_METHODS.providerListModels, ProviderListModelsInput),
+  tagRequestBody(WS_METHODS.providerCheckModel, ProviderCheckModelInput),
   tagRequestBody(WS_METHODS.providerListAgents, ProviderListAgentsInput),
 
   // Account

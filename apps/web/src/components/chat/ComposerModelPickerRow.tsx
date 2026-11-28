@@ -6,6 +6,7 @@
 
 import { type ProviderModelDescriptor } from "@iishko/contracts";
 
+import { getModelHealthTone, MODEL_HEALTH_DOT } from "~/lib/modelHealth";
 import { type StarredModel, starredModelSlotKey } from "~/lib/starredModels";
 import { cn } from "~/lib/utils";
 import { type ProviderOptions } from "../../providerModelOptions";
@@ -55,6 +56,8 @@ export function ComposerModelPickerRow(props: {
   const { t } = useTranslation();
 
   const { row } = props;
+  const healthTone = getModelHealthTone(row.health);
+  const healthLabel = `Model health: ${healthTone}`;
   const selection = getComposerTraitSelection(
     row.provider,
     row.model,
@@ -108,6 +111,11 @@ export function ComposerModelPickerRow(props: {
           className={cn("size-3.5 shrink-0", getProviderIconClassName(row.provider))}
         />
       ) : null}
+      <span
+        aria-hidden="true"
+        title={healthLabel}
+        className={cn("size-1.5 shrink-0 rounded-full", MODEL_HEALTH_DOT[healthTone])}
+      />
       <span className={cn("truncate", row.detail !== null && "max-w-[62%] shrink-0")}>
         {displayName === row.name ? (
           row.name
@@ -135,7 +143,7 @@ export function ComposerModelPickerRow(props: {
   if (row.selectableModel === null) {
     return (
       <div className="relative">
-        <MenuItem disabled className="pe-8" closeOnClick={false}>
+        <MenuItem disabled className="pe-8" closeOnClick={false} aria-description={healthLabel}>
           {rowContent}
         </MenuItem>
         <div className="absolute inset-y-0 end-1 flex items-center">{starButton}</div>
@@ -147,6 +155,7 @@ export function ComposerModelPickerRow(props: {
     return (
       <MenuItem
         aria-current={row.selected ? "true" : undefined}
+        aria-description={healthLabel}
         className={rowClassName}
         // The picker decides whether a pick closes it (slider mode keeps it open).
         closeOnClick={false}
@@ -160,6 +169,7 @@ export function ComposerModelPickerRow(props: {
     <MenuSub>
       <MenuSubTrigger
         aria-current={row.selected ? "true" : undefined}
+        aria-description={healthLabel}
         className={rowClassName}
         // Clicking the row keeps the current effort; the side block picks another.
         onClick={() => props.onSelect(row)}

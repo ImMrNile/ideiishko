@@ -11,6 +11,11 @@ const catalog = vi.hoisted(() => ({
   media: undefined as MediaListModelsResult | undefined,
   refreshModels: vi.fn(async (_provider: string, _instance: string, _refresh: string) => {}),
   refetchMedia: vi.fn(async () => {}),
+  checkModel: vi.fn(),
+}));
+
+vi.mock("~/nativeApi", () => ({
+  ensureNativeApi: () => ({ provider: { checkModel: catalog.checkModel } }),
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
@@ -30,6 +35,7 @@ vi.mock("~/hooks/useProviderModelCatalog", () => ({
 
 import { AppSettingsSchema, type AppSettings } from "~/appSettings";
 import { ModelsSettingsPanel } from "./ModelsSettingsPanel";
+import { useModelHealthStore } from "~/lib/modelHealth";
 
 const defaults = AppSettingsSchema.makeUnsafe({});
 
@@ -56,6 +62,8 @@ beforeEach(() => {
   catalog.media = undefined;
   catalog.refreshModels.mockReset();
   catalog.refetchMedia.mockReset();
+  catalog.checkModel.mockReset();
+  useModelHealthStore.setState({ results: {} });
 });
 
 it("shows discovered coding and media models in Models and badges only declared image input", async () => {
@@ -93,23 +101,29 @@ it("shows discovered coding and media models in Models and badges only declared 
     />,
   );
   await expect.element(page.getByRole("heading", { name: "Discovered models" })).toBeVisible();
+  await expect.element(page.getByText("Audio model", { exact: true })).toBeVisible();
   await expect
-    .element(page.getByRole("button", { name: "Codex 4/4" }))
-    .toHaveAttribute("aria-expanded", "true");
-  for (const name of [
-    "Image-capable model",
-    "Unknown capabilities",
-    "Text-only model",
-    "Audio model",
-  ]) {
-    await expect.element(page.getByRole("checkbox", { name: `Codex: ${name}` })).toBeChecked();
-  }
-  const vision = page.getByText("Vision", { exact: true });
-  expect(vision.elements()).toHaveLength(1);
-  expect(vision.element().closest("label")?.textContent).toContain("Image-capable model");
+    .element(page.getByText("Image-capable model · Vision", { exact: true }))
+    .toBeVisible();
+  await expect.element(page.getByText("Unknown capabilities", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Text-only model", { exact: true })).toBeVisible();
+  expect(page.getByRole("checkbox", { name: /^Codex:/ }).elements()).toHaveLength(0);
   expect(document.body.textContent).not.toContain("42 TPS");
-  await page.getByRole("checkbox", { name: "Codex: Audio model" }).click();
-  await expect.element(page.getByRole("button", { name: "Codex 3/4" })).toBeVisible();
+});
+
+it("displays measured response time only after checking a model", async () => {
+  catalog.coding = { codex: [{ slug: "model-id", name: "Measured model" }] };
+  catalog.checkModel.mockResolvedValue({ status: "succeeded", elapsedMs: 432 });
+  await render(<Harness />);
+  await expect.element(page.getByText("Not verified", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Check model", exact: true }).click();
+  await expect.element(page.getByText("432 ms", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Responds", { exact: true })).toBeVisible();
+  expect(catalog.checkModel).toHaveBeenCalledWith({
+    instanceId: "codex",
+    kind: "text",
+    modelId: "model-id",
+  });
 });
 
 it("keeps catalog refresh available for empty enabled accounts and shows models when they arrive", async () => {
@@ -125,16 +139,16 @@ it("keeps catalog refresh available for empty enabled accounts and shows models 
   expect(page.getByRole("button", { name: /0\/0/ }).elements()).toHaveLength(0);
   await expect.element(page.getByRole("status")).toHaveTextContent("No models discovered yet");
   await refresh.click();
-  await expect.element(page.getByRole("alert")).toHaveTextContent("Coding catalog unavailable.");
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Could not load the model catalog");
   expect(catalog.refreshModels).toHaveBeenCalledExactlyOnceWith("pi", "pi", "now");
   expect(catalog.refetchMedia).toHaveBeenCalledTimes(1);
   catalog.refreshModels.mockImplementationOnce(async () => {
     catalog.coding = { pi: [{ slug: "upstream/model", name: "Discovered on retry" }] };
   });
   await refresh.click();
-  await expect
-    .element(page.getByRole("checkbox", { name: "Test Pi: Discovered on retry" }))
-    .toBeVisible();
+  await expect.element(page.getByText("Discovered on retry", { exact: true })).toBeVisible();
   expect(page.getByRole("alert").elements()).toHaveLength(0);
 });
 

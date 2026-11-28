@@ -198,13 +198,28 @@ export function ProvidersSettingsPanel({
     [localProviderStatuses],
   );
   const configuredInstances = getProviderInstanceOptions(settings);
-  const addCustomProvider = (input: AddProviderAccountInput) => {
-    updateSettings({
+  const addCustomProvider = async (input: AddProviderAccountInput) => {
+    await updateSettingsAndWait({
       providerInstances: {
         ...settings.providerInstances,
         [input.instanceId]: createProviderAccountInstance(input, settings),
       },
     });
+    const instanceId = input.instanceId as ProviderInstanceId;
+    const saved = await ensureNativeApi().server.getSettings();
+    if (!saved.providerInstances[instanceId]) throw new Error("Provider could not be saved");
+    try {
+      const catalog = await ensureNativeApi().provider.listModels({
+        provider: input.provider,
+        instanceId,
+        refresh: "now",
+      });
+      if (catalog.error || catalog.degraded || !catalog.models.length)
+        throw new Error("Catalog not verified");
+    } catch {
+      toastManager.add({ type: "warning", title: t("settings:modelCatalogFailed") });
+      return;
+    }
     toastManager.add({
       type: "success",
       title: t("settings:accountAdded"),

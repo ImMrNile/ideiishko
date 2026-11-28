@@ -1338,6 +1338,25 @@ const makeWsRpcHandlersLayer = () =>
         const entries = settings.providerInstances.pi?.environment ?? [];
         return Object.fromEntries(entries.map((entry) => [entry.name, entry.value ?? ""]));
       };
+      let modelCheckActive = false;
+      let modelCheckFinishedAt = 0;
+      const telegramModelPort = makeTelegramModelPort({
+        readSettings: () => Effect.runPromise(serverSettings.getSettings),
+        discoverText: (input, signal) =>
+          Effect.runPromise(providerDiscoveryService.listModels(input), { signal }),
+        generateText: async (modelSelection, signal) => {
+          const result = await Effect.runPromise(
+            textGeneration.generateThreadTitle({
+              cwd: config.chatWorkspaceRoot,
+              message:
+                "Create a title about a blue circle on a white background. Include the word Circle.",
+              modelSelection,
+            }),
+            { signal },
+          );
+          return /\bcircle\b/iu.test(result.title);
+        },
+      });
       const telegramBridge = makeTelegramBridge({
         stateDir: config.stateDir,
         readToken: async () =>
@@ -1364,23 +1383,7 @@ const makeWsRpcHandlersLayer = () =>
               .pipe(Effect.asVoid),
           ),
         port: makeTelegramOrchestrationPort({
-          ...makeTelegramModelPort({
-            readSettings: () => Effect.runPromise(serverSettings.getSettings),
-            discoverText: (input, signal) =>
-              Effect.runPromise(providerDiscoveryService.listModels(input), { signal }),
-            generateText: async (modelSelection, signal) => {
-              const result = await Effect.runPromise(
-                textGeneration.generateThreadTitle({
-                  cwd: config.chatWorkspaceRoot,
-                  message:
-                    "Create a title about a blue circle on a white background. Include the word Circle.",
-                  modelSelection,
-                }),
-                { signal },
-              );
-              return /\bcircle\b/iu.test(result.title);
-            },
-          }),
+          ...telegramModelPort,
           dispatch: (command) => Effect.runPromise(orchestrationEngine.dispatch(command)),
           getShell: async () =>
             (await Effect.runPromise(projectionReadModelQuery.getShellSnapshot())) as never,
@@ -3296,6 +3299,49 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(providerDiscoveryService.readPlugin(input), "Failed to read plugin"),
         [WS_METHODS.providerListModels]: (input) =>
           rpcEffect(providerDiscoveryService.listModels(input), "Failed to list models"),
+        [WS_METHODS.providerCheckModel]: (input) =>
+          rpcEffect(
+            Effect.gen(function* () {
+              yield* requireWsOwnerSession;
+              if (modelCheckActive || Date.now() - modelCheckFinishedAt < 3000) {
+                return yield* Effect.fail(new Error("A model check is running or cooling down."));
+              }
+              return yield* Effect.promise(async (signal) => {
+                modelCheckActive = true;
+                const discoverySignal = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
+                let started: number | undefined;
+                try {
+                  const catalog = await telegramModelPort.listModels(discoverySignal);
+                  const model = catalog.models.find(
+                    (model) =>
+                      model.instanceId === input.instanceId &&
+                      model.kind === input.kind &&
+                      model.modelId === input.modelId,
+                  );
+                  if (!model?.checkable) return { status: "unsupported" as const, elapsedMs: 0 };
+                  const probeSignal = AbortSignal.any([signal, AbortSignal.timeout(27_000)]);
+                  started = performance.now();
+                  const status = await telegramModelPort.checkModel(model, probeSignal);
+                  return { status, elapsedMs: Math.round(performance.now() - started) };
+                } catch (error) {
+                  const status =
+                    started === undefined
+                      ? "unknown"
+                      : error instanceof Error && /HTTP 429\b/u.test(error.message)
+                        ? "rateLimited"
+                        : "failed";
+                  return {
+                    status,
+                    elapsedMs: started === undefined ? 0 : Math.round(performance.now() - started),
+                  } as const;
+                } finally {
+                  modelCheckActive = false;
+                  modelCheckFinishedAt = Date.now();
+                }
+              });
+            }),
+            "Model check could not start",
+          ),
         [WS_METHODS.providerListAgents]: (input) =>
           rpcEffect(providerDiscoveryService.listAgents(input), "Failed to list agents"),
         ...accountRpcHandlers,

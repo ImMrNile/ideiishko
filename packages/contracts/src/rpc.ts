@@ -330,6 +330,8 @@ import {
   ProviderListCommandsResult,
   ProviderListModelsInput,
   ProviderListModelsResult,
+  ProviderCheckModelInput,
+  ProviderCheckModelResult,
   ProviderListPluginsInput,
   ProviderListPluginsResult,
   ProviderListSkillsInput,
@@ -1840,6 +1842,12 @@ export const WsProviderListModelsRpc = Rpc.make(WS_METHODS.providerListModels, {
   error: WsRpcError,
 });
 
+export const WsProviderCheckModelRpc = Rpc.make(WS_METHODS.providerCheckModel, {
+  payload: ProviderCheckModelInput,
+  success: ProviderCheckModelResult,
+  error: WsRpcError,
+});
+
 export const WsProviderListAgentsRpc = Rpc.make(WS_METHODS.providerListAgents, {
   payload: ProviderListAgentsInput,
   success: ProviderListAgentsResult,
@@ -2594,6 +2602,7 @@ export type WsFeatureRpc =
   | typeof WsProviderListPluginsRpc
   | typeof WsProviderReadPluginRpc
   | typeof WsProviderListModelsRpc
+  | typeof WsProviderCheckModelRpc
   | typeof WsProviderListAgentsRpc
   | typeof WsAccountStatusRpc
   | typeof WsAccountBillingStatusRpc
@@ -2815,6 +2824,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsProviderListPluginsRpc,
   WsProviderReadPluginRpc,
   WsProviderListModelsRpc,
+  WsProviderCheckModelRpc,
   WsProviderListAgentsRpc,
   WsAccountStatusRpc,
   WsAccountBillingStatusRpc,

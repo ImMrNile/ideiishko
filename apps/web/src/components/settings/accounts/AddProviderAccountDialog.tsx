@@ -95,7 +95,7 @@ export function AddProviderAccountDialog(props: {
   requireEnvironmentFields?: boolean;
   title?: string;
   description?: string;
-  onAdd: (input: AddProviderAccountInput) => void;
+  onAdd: (input: AddProviderAccountInput) => void | Promise<void>;
 }) {
   const { t } = useTranslation();
 
@@ -107,6 +107,8 @@ export function AddProviderAccountDialog(props: {
   const [accentColor, setAccentColor] = useState<string | undefined>(undefined);
   const [config, setConfig] = useState<Record<string, string>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(false);
 
   // Start from a blank form every time the dialog opens.
   const [wasOpen, setWasOpen] = useState(props.open);
@@ -119,6 +121,7 @@ export function AddProviderAccountDialog(props: {
       setAccentColor(undefined);
       setConfig({});
       setSubmitAttempted(false);
+      setSaveError(false);
     }
   }
 
@@ -133,28 +136,41 @@ export function AddProviderAccountDialog(props: {
     props.requireEnvironmentFields,
   );
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
     setSubmitAttempted(true);
-    if (idError !== null || environmentIncomplete) return;
+    if (saving || idError !== null || environmentIncomplete) return;
     const resolved = resolveAddProviderAccountFields(
       configFields,
       config,
       props.requireEnvironmentFields,
     );
-    props.onAdd({
-      provider,
-      instanceId: instanceId.trim(),
-      displayName: label.trim(),
-      accentColor,
-      config: resolved.config,
-      environment: resolved.environment,
-    });
-    props.onOpenChange(false);
+    setSaving(true);
+    setSaveError(false);
+    try {
+      await props.onAdd({
+        provider,
+        instanceId: instanceId.trim(),
+        displayName: label.trim(),
+        accentColor,
+        config: resolved.config,
+        environment: resolved.environment,
+      });
+      props.onOpenChange(false);
+    } catch {
+      setSaveError(true);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+    <Dialog
+      open={props.open}
+      onOpenChange={(open) => {
+        if (!saving) props.onOpenChange(open);
+      }}
+    >
       <DialogPopup className="max-w-md">
         <DialogHeader>
           <DialogTitle>{props.title ?? t("settings:addAccount")}</DialogTitle>
@@ -270,14 +286,24 @@ export function AddProviderAccountDialog(props: {
                 {t("settings:openAiCompatibleCredentialsRequired")}
               </span>
             ) : null}
+            {saveError ? (
+              <p role="alert" className="break-words text-ui-sm text-destructive">
+                {t("settings:modelCatalogFailed")}
+              </p>
+            ) : null}
           </form>
         </DialogPanel>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => props.onOpenChange(false)}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={saving}
+            onClick={() => props.onOpenChange(false)}
+          >
             {t("common:form_cancel")}
           </Button>
-          <Button type="submit" form={formId}>
-            {t("settings:addAccount")}
+          <Button type="submit" form={formId} disabled={saving}>
+            {t(saving ? "settings:checkingSetup" : "settings:addAccount")}
           </Button>
         </DialogFooter>
       </DialogPopup>

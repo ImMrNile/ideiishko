@@ -12,6 +12,16 @@ const harness = vi.hoisted(() => ({
   reconciled: true,
   refresh: vi.fn(),
   invalidate: vi.fn(async () => {}),
+  getSettings: vi.fn(),
+  listModels: vi.fn(),
+}));
+
+vi.mock("~/nativeApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/nativeApi")>()),
+  ensureNativeApi: () => ({
+    server: { getSettings: harness.getSettings },
+    provider: { listModels: harness.listModels },
+  }),
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -295,8 +305,10 @@ it("expands an agent row to its picker switch, provider-wide fields, and account
 });
 
 it("adds an OpenAI-compatible provider with endpoint, secret and automatic model discovery", async () => {
-  const updateSettings = vi.fn();
-  await render(<ProvidersSettingsPanel {...props} updateSettings={updateSettings} />);
+  const updateSettingsAndWait = vi.fn(async () => {});
+  harness.getSettings.mockResolvedValueOnce({ providerInstances: { pi_numes: {} } });
+  harness.listModels.mockResolvedValueOnce({ models: [{ slug: "model-a", name: "Model A" }] });
+  await render(<ProvidersSettingsPanel {...props} updateSettingsAndWait={updateSettingsAndWait} />);
 
   await page.getByRole("button", { name: "Add OpenAI-compatible provider", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add OpenAI-compatible provider" });
@@ -307,7 +319,7 @@ it("adds an OpenAI-compatible provider with endpoint, secret and automatic model
   await dialog.getByLabelText("API key", { exact: false }).fill("test-secret");
   await dialog.getByRole("button", { name: "Add account", exact: true }).click();
 
-  expect(updateSettings).toHaveBeenCalledWith({
+  expect(updateSettingsAndWait).toHaveBeenCalledWith({
     providerInstances: expect.objectContaining({
       pi_numes: expect.objectContaining({
         driver: "pi",
@@ -325,6 +337,13 @@ it("adds an OpenAI-compatible provider with endpoint, secret and automatic model
       }),
     }),
   });
+  await vi.waitFor(() =>
+    expect(harness.listModels).toHaveBeenCalledWith({
+      provider: "pi",
+      instanceId: "pi_numes",
+      refresh: "now",
+    }),
+  );
 });
 
 it("resets the whole agents list, including enablement, from one header action", async () => {

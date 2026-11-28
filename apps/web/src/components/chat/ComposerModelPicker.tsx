@@ -35,6 +35,7 @@ import {
   type ProviderOptions,
 } from "../../providerModelOptions";
 import { SearchIcon } from "~/lib/icons";
+import { useModelHealthStore } from "~/lib/modelHealth";
 import { starredModelInstanceId, starredModelSlotKey } from "~/lib/starredModels";
 import { cn, isMacNavigatorPlatform } from "~/lib/utils";
 import { ProviderAccountAvatar } from "../ProviderAccountMark";
@@ -189,6 +190,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
   const usesEffortSlider = effortControl === "slider";
 
   const { starredModels, toggleStarredModel, unstarModel } = useStarredModels();
+  const healthResults = useModelHealthStore((state) => state.results);
   const instancesFor = (provider: ProviderKind): ReadonlyArray<ProviderModelPickerInstance> =>
     (props.providerInstances ?? []).filter((instance) => instance.provider === provider);
   const selectedInstanceIdFor = (provider: ProviderKind): ProviderInstanceId => {
@@ -417,6 +419,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
             modelOptionsFor,
             accountLabelFor,
             query: normalizedQuery,
+            healthResults,
             current: {
               provider: activeProvider,
               instanceId: activeInstanceId,
@@ -438,6 +441,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
             options: modelOptionsFor(tabAccount.provider, tabAccount.instanceId),
             query: normalizedQuery,
             selectedModel: tabAccount.instanceId === activeInstanceId ? props.model : null,
+            healthResults,
           });
   const starredModelSlots = new Set(starredModels.map(starredModelSlotKey));
 

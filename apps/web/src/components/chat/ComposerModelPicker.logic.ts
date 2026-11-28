@@ -7,6 +7,7 @@ import type { ModelSlug, ProviderInstanceId, ProviderKind } from "@iishko/contra
 import { resolveSelectableModel } from "@iishko/shared/model";
 
 import { t } from "~/i18n";
+import { compareModelHealth, modelHealthKey, type ModelHealthSample } from "~/lib/modelHealth";
 import { type StarredModel, starredModelInstanceId, starredModelKey } from "~/lib/starredModels";
 import {
   formatProviderModelOptionName,
@@ -170,6 +171,7 @@ export type ComposerModelPickerRow = {
   detail: string | null;
   selected: boolean;
   groupLabel: string | null;
+  health?: ModelHealthSample;
   /** Present on starred rows: the preset to restore and to un-star. */
   preset: StarredModel | null;
 };
@@ -181,8 +183,10 @@ export function buildProviderTabRows(input: {
   options: ReadonlyArray<ProviderModelOption>;
   query: string;
   selectedModel: string | null;
+  healthResults?: Readonly<Record<string, ModelHealthSample>>;
 }): ComposerModelPickerRow[] {
-  const { provider, query } = input;
+  const { provider, query, healthResults } = input;
+  const instanceId = input.instanceId ?? provider;
   const filteredOptions =
     query.length > 0
       ? input.options.filter((option) =>
@@ -193,25 +197,29 @@ export function buildProviderTabRows(input: {
             .includes(query),
         )
       : input.options;
-  return groupProviderModelOptions(filteredOptions).flatMap((group) =>
-    group.options.map((option) => ({
-      key: `${input.instanceId ?? provider}:${option.slug}`,
-      provider,
-      ...(input.instanceId && input.instanceId !== provider
-        ? { instanceId: input.instanceId }
-        : {}),
-      model: option.slug,
-      selectableModel:
-        provider === "omp" && getOmpModelSelectionIssue(option.slug, input.options)
-          ? null
-          : option.slug,
-      name: option.name,
-      detail: null,
-      selected: option.slug === input.selectedModel,
-      groupLabel: group.label,
-      preset: null,
-    })),
+  const rows = groupProviderModelOptions(filteredOptions).flatMap((group) =>
+    group.options.map((option) => {
+      const health = healthResults?.[modelHealthKey(instanceId, "text", option.slug)];
+      return {
+        key: `${instanceId}:${option.slug}`,
+        provider,
+        ...(instanceId !== provider ? { instanceId } : {}),
+        model: option.slug,
+        selectableModel:
+          provider === "omp" && getOmpModelSelectionIssue(option.slug, input.options)
+            ? null
+            : option.slug,
+        name: option.name,
+        detail: null,
+        selected: option.slug === input.selectedModel,
+        groupLabel: group.label,
+        ...(health ? { health } : {}),
+        preset: null,
+      };
+    }),
   );
+  // Rank across the account, not just within each upstream group. Ties keep catalog order.
+  return rows.toSorted((a, b) => compareModelHealth(a.health, b.health));
 }
 
 export function buildStarredTabRows(input: {
@@ -224,6 +232,7 @@ export function buildStarredTabRows(input: {
   /** Name of the account a preset runs in; undefined while its provider has only one. */
   accountLabelFor?: (instanceId: string) => string | undefined;
   query: string;
+  healthResults?: Readonly<Record<string, ModelHealthSample>>;
   current: { provider: ProviderKind; instanceId: string; model: string } & StarredTraits;
   effortLevelsFor: (
     provider: ProviderKind,
@@ -240,6 +249,8 @@ export function buildStarredTabRows(input: {
       entry.provider === "omp" && getOmpModelSelectionIssue(entry.model, options)
         ? null
         : resolveSelectableModel(entry.provider, entry.model, options);
+    const health =
+      input.healthResults?.[modelHealthKey(instanceId, "text", selectableModel ?? entry.model)];
     const name =
       options.find((option) => option.slug === selectableModel)?.name ??
       formatProviderModelOptionName({ provider: entry.provider, slug: entry.model });
@@ -276,6 +287,7 @@ export function buildStarredTabRows(input: {
           selectableModel === input.current.model &&
           starredTraitsMatch(entry, input.current),
         groupLabel: null,
+        ...(health ? { health } : {}),
         preset: entry,
       },
     ];

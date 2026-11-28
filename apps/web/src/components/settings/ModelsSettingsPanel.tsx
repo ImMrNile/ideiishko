@@ -319,6 +319,7 @@ export function ModelsSettingsPanel({
     <div className="space-y-6">
       <SettingsSection title="settings:discoveredModels">
         <ProviderModelManager
+          view="models"
           settings={settings}
           defaults={defaults}
           updateSettings={updateSettings}

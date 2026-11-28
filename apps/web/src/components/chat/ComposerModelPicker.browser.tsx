@@ -18,6 +18,7 @@ import {
   useComposerThreadDraft,
   useEffectiveComposerModelState,
 } from "../../composerDraftStore";
+import { modelHealthKey, useModelHealthStore } from "../../lib/modelHealth";
 import { STARRED_MODELS_STORAGE_KEY, type StarredModel } from "../../lib/starredModels";
 import { type ProviderModelOption } from "../../providerModelOptions";
 import {
@@ -264,7 +265,9 @@ describe("ComposerModelPicker", () => {
   });
 
   it("opens on the active provider tab and commits a clicked model", async () => {
-    const onProviderModelChange = vi.fn();
+    const onProviderModelChange = vi.fn((provider: ProviderKind, model: ModelSlug) => {
+      useComposerDraftStore.getState().setModelSelection(THREAD_ID, { provider, model });
+    });
     const screen = await mountPicker({ onProviderModelChange });
     try {
       await expect
@@ -272,6 +275,10 @@ describe("ComposerModelPicker", () => {
         .toHaveAttribute("aria-selected", "true");
       await page.getByRole("menuitem", { name: /GPT-5\.4/u }).click();
       expect(onProviderModelChange).toHaveBeenCalledWith("codex", GPT_5_4, { instanceId: "codex" });
+      await expect.element(page.getByRole("tabpanel")).not.toBeInTheDocument();
+      await expect
+        .element(page.getByRole("button", { name: "Change model and reasoning" }))
+        .toHaveTextContent("5.4");
     } finally {
       await screen.unmount();
     }
@@ -294,14 +301,32 @@ describe("ComposerModelPicker", () => {
     }
   });
 
-  it("picks the Nth row with mod+digit", async () => {
+  it("updates the render order and mod+digit together when account health changes", async () => {
     const onProviderModelChange = vi.fn();
     const screen = await mountPicker({ onProviderModelChange });
     try {
-      await expect.element(page.getByRole("menuitem", { name: /GPT-5\.4/u })).toBeVisible();
-      await userEvent.keyboard("{Control>}2{/Control}");
-      expect(onProviderModelChange).toHaveBeenCalledWith("codex", GPT_5_4, { instanceId: "codex" });
+      const rows = page.getByRole("tabpanel").getByRole("menuitem");
+      await expect.element(rows.first()).toHaveTextContent("GPT-5.5");
+      useModelHealthStore.setState({
+        results: {
+          [modelHealthKey("codex", "text", GPT_5_4)]: {
+            status: "succeeded",
+            elapsedMs: 250,
+            checkedAt: Date.now(),
+          },
+        },
+      });
+      await expect.element(rows.first()).toHaveTextContent("GPT-5.4");
+      await expect
+        .element(rows.first())
+        .toHaveAttribute("aria-description", "Model health: healthy");
+      await userEvent.keyboard("{Control>}1{/Control}");
+      expect(onProviderModelChange).toHaveBeenCalledExactlyOnceWith("codex", GPT_5_4, {
+        instanceId: "codex",
+      });
+      await expect.element(page.getByRole("tabpanel")).not.toBeInTheDocument();
     } finally {
+      useModelHealthStore.setState(useModelHealthStore.getInitialState(), true);
       await screen.unmount();
     }
   });

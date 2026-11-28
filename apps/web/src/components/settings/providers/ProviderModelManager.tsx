@@ -18,6 +18,25 @@ import { ChevronDownIcon, RefreshCwIcon } from "~/lib/icons";
 import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
 import { Button } from "~/components/ui/button";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
+import {
+  compareModelHealth,
+  getModelHealthTone,
+  modelHealthKey,
+  MODEL_HEALTH_DOT,
+  useModelHealthStore,
+} from "~/lib/modelHealth";
+
+function catalogIssue(error: string) {
+  if (
+    /not installed|not executable|command not found|childprocess\.spawn|failed to spawn/i.test(
+      error,
+    )
+  )
+    return "settings:modelCatalogMissingCli";
+  if (/dns|enotfound|eai_again/i.test(error)) return "settings:modelCatalogDns";
+  if (/\b(?:401|403)\b/i.test(error)) return "settings:modelCatalogAuth";
+  return "settings:modelCatalogFailed";
+}
 
 function ModelCheckbox({
   checked,
@@ -39,7 +58,11 @@ function ModelCheckbox({
   );
 }
 
-export function ProviderModelManager({ settings, updateSettings }: AppSettingsBinding) {
+export function ProviderModelManager({
+  settings,
+  updateSettings,
+  view = "providers",
+}: AppSettingsBinding & { view?: "models" | "providers" }) {
   const { t } = useTranslation();
   const instances = useMemo(
     () => getProviderInstanceOptions(settings).filter((instance) => instance.enabled),
@@ -47,6 +70,10 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
   );
   const [expandedInstanceId, setExpandedInstanceId] = useState<ProviderInstanceId | null>();
   const [refreshing, setRefreshing] = useState(false);
+  const [checking, setChecking] = useState<string | null>(null);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const results = useModelHealthStore((state) => state.results);
+  const record = useModelHealthStore((state) => state.record);
   const [errorByInstance, setErrorByInstance] = useState<Partial<Record<string, string>>>({});
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   const { runtimeModelsByProviderInstance, instanceModelDiscovery, refreshModels } =
@@ -75,6 +102,51 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
   });
   const openInstanceId =
     expandedInstanceId === undefined ? rows[0]?.instance.instanceId : expandedInstanceId;
+
+  const check = async (
+    instanceId: ProviderInstanceId,
+    kind: "text" | "image" | "video",
+    modelId: string,
+    key: string,
+  ) => {
+    if (checking) return;
+    setChecking(key);
+    setCheckFailed(false);
+    try {
+      const api = ensureNativeApi().provider;
+      if (!api.checkModel) throw new Error("Unsupported transport");
+      record(key, await api.checkModel({ instanceId, kind, modelId }));
+    } catch {
+      setCheckFailed(true);
+    } finally {
+      setChecking(null);
+    }
+  };
+
+  const modelRows = rows
+    .flatMap(({ instance, codingModels, mediaModels }) => [
+      ...codingModels.map((model) => ({
+        instance,
+        kind: "text" as const,
+        slug: model.slug,
+        id: model.resolvedModel ?? model.slug,
+        name: model.name,
+        vision: model.supportsImageInput,
+      })),
+      ...mediaModels.map((model) => ({
+        instance,
+        kind: model.kind,
+        slug: model.modelId,
+        id: model.modelId,
+        name: model.name,
+        vision: undefined,
+      })),
+    ])
+    .map((row) => {
+      const key = modelHealthKey(row.instance.instanceId, row.kind, row.slug);
+      return { ...row, key, sample: results[key] };
+    })
+    .sort((a, b) => compareModelHealth(a.sample, b.sample));
 
   const refreshCatalogs = async (instanceId?: ProviderInstanceId) => {
     if (refreshing) return;
@@ -115,6 +187,7 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
   };
 
   const toggleModel = (instanceId: ProviderInstanceId, modelId: string) => {
+    setExpandedInstanceId(instanceId);
     const disabled = new Set(disabledModelIdsForInstance(settings, instanceId));
     if (disabled.has(modelId)) disabled.delete(modelId);
     else disabled.add(modelId);
@@ -125,7 +198,11 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-ui-sm text-muted-foreground">
-          {t("settings:discoveredModelsDescription")}
+          {t(
+            view === "models"
+              ? "settings:modelHealthDescription"
+              : "settings:discoveredModelsDescription",
+          )}
         </p>
         <Button
           size="sm"
@@ -138,9 +215,9 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
         </Button>
       </div>
 
-      {mediaQuery.isError ? (
+      {checkFailed ? (
         <p role="alert" className="text-ui-sm text-destructive">
-          {mediaQuery.error.message}
+          {t("settings:modelCheckUnavailable")}
         </p>
       ) : null}
       {instances.flatMap((instance) => {
@@ -150,12 +227,19 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
           ...(mediaQuery.data?.errors ?? [])
             .filter((error) => error.providerInstanceId === instance.instanceId)
             .map((error) => error.message),
-        ].filter(Boolean);
+        ].filter((error): error is string => Boolean(error));
         return errors.length > 0
           ? [
-              <p key={instance.instanceId} role="alert" className="text-ui-sm text-destructive">
-                {instance.label}: {errors.join(" ")}
-              </p>,
+              <div
+                key={instance.instanceId}
+                role="alert"
+                className="flex min-w-0 items-start gap-2 px-3 text-ui-sm text-muted-foreground"
+              >
+                <span aria-hidden className="size-2 shrink-0 rounded-full bg-red-500" />
+                <span className="min-w-0 break-words">
+                  {instance.label}: {t(catalogIssue(errors[0]!))}
+                </span>
+              </div>,
             ]
           : [];
       })}
@@ -169,132 +253,206 @@ export function ProviderModelManager({ settings, updateSettings }: AppSettingsBi
         </p>
       ) : null}
 
-      {rows.map(({ instance, codingModels, mediaModels, total }) => {
-        const expanded = openInstanceId === instance.instanceId;
-        const disabled = disabledModelIdsForInstance(settings, instance.instanceId);
-        const enabled =
-          codingModels.filter((model) => !disabled.has(model.slug)).length +
-          mediaModels.filter((model) => !disabled.has(model.modelId)).length;
-
-        return (
-          <section key={instance.instanceId} className="rounded-xl border border-border bg-card/30">
-            <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                aria-expanded={expanded}
-                onClick={() => setExpandedInstanceId(expanded ? null : instance.instanceId)}
-              >
-                <ChevronDownIcon
-                  className={`size-3.5 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`}
-                  aria-hidden
-                />
-                <span className="truncate text-ui-sm font-medium text-foreground">
-                  {instance.label}
-                </span>
-                <span className="shrink-0 text-ui-xs text-muted-foreground">
-                  {enabled}/{total}
-                </span>
-              </button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => void refreshCatalogs(instance.instanceId)}
-                disabled={refreshing}
-              >
-                {t("settings:refreshModels")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setAllModels(instance.instanceId, true)}
-              >
-                {t("settings:enableAllModels")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setAllModels(instance.instanceId, false)}
-              >
-                {t("settings:disableAllModels")}
-              </Button>
-            </div>
-            <DisclosureRegion open={expanded}>
-              <div className="flex flex-col gap-3 border-t border-border px-3 py-3">
-                {codingModels.length > 0 ? (
-                  <div>
-                    <h4 className="mb-2 text-ui-xs font-semibold text-muted-foreground">
-                      {t("settings:modelsChat")}
-                    </h4>
-                    <div className="flex flex-col gap-1.5">
-                      {codingModels.map((model) => {
-                        const checked = !disabled.has(model.slug);
-                        return (
-                          <label
-                            key={model.slug}
-                            className="flex min-w-0 items-center gap-2 text-ui-sm"
-                          >
-                            <ModelCheckbox
-                              checked={checked}
-                              label={`${instance.label}: ${model.name}`}
-                              onChange={() => toggleModel(instance.instanceId, model.slug)}
-                            />
-                            <span className="min-w-0 flex-1 truncate text-foreground">
-                              {model.name}
-                            </span>
-                            <code className="hidden truncate text-ui-xs text-muted-foreground sm:inline">
-                              {model.slug}
-                            </code>
-                            {model.supportsImageInput === true ? (
-                              <span className="rounded-full border border-border px-1.5 text-ui-xs">
-                                {t("settings:modelVision")}
-                              </span>
-                            ) : null}
-                          </label>
-                        );
-                      })}
-                    </div>
+      {view === "models" &&
+        modelRows.map(({ instance, kind, id, name, vision, key, sample }) => {
+          const tone = getModelHealthTone(sample);
+          const status =
+            sample?.status === "rateLimited"
+              ? "rateLimited"
+              : sample?.status === "queued"
+                ? "queued"
+                : tone;
+          return (
+            <div
+              key={key}
+              className="flex min-w-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-ui-sm"
+            >
+              <span
+                aria-hidden
+                className={`size-2 shrink-0 rounded-full ${MODEL_HEALTH_DOT[tone]}`}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="break-words font-medium">
+                  {name}
+                  {vision === true ? ` · ${t("settings:modelVision")}` : ""}
+                </div>
+                <div className="break-words text-ui-xs text-muted-foreground">
+                  {instance.label} ·{" "}
+                  {t(
+                    kind === "text"
+                      ? "settings:modelsChat"
+                      : kind === "image"
+                        ? "settings:modelsImageGeneration"
+                        : kind === "video"
+                          ? "settings:modelsVideoGeneration"
+                          : "settings:modelsAudioGeneration",
+                  )}
+                </div>
+                {sample?.attempts ? (
+                  <div className="text-ui-xs text-muted-foreground">
+                    {t("settings:modelCheckReliability", {
+                      passed: sample.successes ?? 0,
+                      total: sample.attempts,
+                    })}
                   </div>
                 ) : null}
+              </div>
+              <span className="text-ui-xs text-muted-foreground">
+                {t(`settings:modelHealth_${status}`)}
+              </span>
+              <span className="min-w-14 text-right tabular-nums">
+                {sample && sample.elapsedMs > 0
+                  ? t("settings:modelHealthMs", { count: sample.elapsedMs })
+                  : "—"}
+              </span>
+              {kind !== "audio" ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={checking !== null}
+                  onClick={() => void check(instance.instanceId, kind, id, key)}
+                >
+                  {t(checking === key ? "settings:checkingSetup" : "settings:checkModel")}
+                </Button>
+              ) : null}
+            </div>
+          );
+        })}
 
-                {(
-                  [
-                    ["image", t("settings:modelsImageGeneration")],
-                    ["video", t("settings:modelsVideoGeneration")],
-                    ["audio", t("settings:modelsAudioGeneration")],
-                  ] satisfies ReadonlyArray<readonly [MediaModelDescriptor["kind"], string]>
-                ).map(([kind, title]) => {
-                  const models = mediaModels.filter((model) => model.kind === kind);
-                  return models.length > 0 ? (
-                    <div key={title}>
+      {view === "providers" &&
+        rows.map(({ instance, codingModels, mediaModels, total }) => {
+          const expanded = openInstanceId === instance.instanceId;
+          const disabled = disabledModelIdsForInstance(settings, instance.instanceId);
+          const enabled =
+            codingModels.filter((model) => !disabled.has(model.slug)).length +
+            mediaModels.filter((model) => !disabled.has(model.modelId)).length;
+
+          return (
+            <section
+              key={instance.instanceId}
+              className="rounded-xl border border-border bg-card/30"
+            >
+              <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  aria-expanded={expanded}
+                  onClick={() => setExpandedInstanceId(expanded ? null : instance.instanceId)}
+                >
+                  <ChevronDownIcon
+                    className={`size-3.5 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`}
+                    aria-hidden
+                  />
+                  <span className="truncate text-ui-sm font-medium text-foreground">
+                    <span
+                      aria-hidden
+                      className={`me-2 inline-block size-2 rounded-full ${errorByInstance[instance.instanceId] || instanceModelDiscovery?.errors[instance.instanceId] || mediaQuery.data?.errors.some((error) => error.providerInstanceId === instance.instanceId) ? MODEL_HEALTH_DOT.failed : MODEL_HEALTH_DOT.healthy}`}
+                    />
+                    {instance.label}
+                  </span>
+                  <span className="shrink-0 text-ui-xs text-muted-foreground">
+                    {enabled}/{total}
+                  </span>
+                </button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void refreshCatalogs(instance.instanceId)}
+                  disabled={refreshing}
+                >
+                  {t("settings:refreshModels")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setAllModels(instance.instanceId, true)}
+                >
+                  {t("settings:enableAllModels")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setAllModels(instance.instanceId, false)}
+                >
+                  {t("settings:disableAllModels")}
+                </Button>
+              </div>
+              <DisclosureRegion open={expanded}>
+                <div className="flex flex-col gap-3 border-t border-border px-3 py-3">
+                  {codingModels.length > 0 ? (
+                    <div>
                       <h4 className="mb-2 text-ui-xs font-semibold text-muted-foreground">
-                        {title}
+                        {t("settings:modelsChat")}
                       </h4>
                       <div className="flex flex-col gap-1.5">
-                        {models.map((model) => (
-                          <label
-                            key={model.modelId}
-                            className="flex min-w-0 items-center gap-2 text-ui-sm"
-                          >
-                            <ModelCheckbox
-                              checked={!disabled.has(model.modelId)}
-                              label={`${instance.label}: ${model.name}`}
-                              onChange={() => toggleModel(instance.instanceId, model.modelId)}
-                            />
-                            <span className="min-w-0 flex-1 truncate text-foreground">
-                              {model.name}
-                            </span>
-                          </label>
-                        ))}
+                        {codingModels.map((model) => {
+                          const checked = !disabled.has(model.slug);
+                          return (
+                            <label
+                              key={model.slug}
+                              className="flex min-w-0 items-center gap-2 text-ui-sm"
+                            >
+                              <ModelCheckbox
+                                checked={checked}
+                                label={`${instance.label}: ${model.name}`}
+                                onChange={() => toggleModel(instance.instanceId, model.slug)}
+                              />
+                              <span className="min-w-0 flex-1 truncate text-foreground">
+                                {model.name}
+                              </span>
+                              <code className="hidden truncate text-ui-xs text-muted-foreground sm:inline">
+                                {model.slug}
+                              </code>
+                              {model.supportsImageInput === true ? (
+                                <span className="rounded-full border border-border px-1.5 text-ui-xs">
+                                  {t("settings:modelVision")}
+                                </span>
+                              ) : null}
+                            </label>
+                          );
+                        })}
                       </div>
                     </div>
-                  ) : null;
-                })}
-              </div>
-            </DisclosureRegion>
-          </section>
-        );
-      })}
+                  ) : null}
+
+                  {(
+                    [
+                      ["image", t("settings:modelsImageGeneration")],
+                      ["video", t("settings:modelsVideoGeneration")],
+                      ["audio", t("settings:modelsAudioGeneration")],
+                    ] satisfies ReadonlyArray<readonly [MediaModelDescriptor["kind"], string]>
+                  ).map(([kind, title]) => {
+                    const models = mediaModels.filter((model) => model.kind === kind);
+                    return models.length > 0 ? (
+                      <div key={title}>
+                        <h4 className="mb-2 text-ui-xs font-semibold text-muted-foreground">
+                          {title}
+                        </h4>
+                        <div className="flex flex-col gap-1.5">
+                          {models.map((model) => (
+                            <label
+                              key={model.modelId}
+                              className="flex min-w-0 items-center gap-2 text-ui-sm"
+                            >
+                              <ModelCheckbox
+                                checked={!disabled.has(model.modelId)}
+                                label={`${instance.label}: ${model.name}`}
+                                onChange={() => toggleModel(instance.instanceId, model.modelId)}
+                              />
+                              <span className="min-w-0 flex-1 truncate text-foreground">
+                                {model.name}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null;
+                  })}
+                </div>
+              </DisclosureRegion>
+            </section>
+          );
+        })}
     </div>
   );
 }

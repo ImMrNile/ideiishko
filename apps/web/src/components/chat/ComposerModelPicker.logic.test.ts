@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { modelHealthKey, type ModelHealthSample } from "~/lib/modelHealth";
 import {
   normalizeStarredModels,
   starredModelKey,
@@ -84,8 +85,14 @@ describe("account-scoped starred presets", () => {
   });
 
   it("builds starred rows from each account's catalog and labels non-default accounts", () => {
+    const failed: ModelHealthSample = { status: "failed", elapsedMs: 250, checkedAt: 1 };
+    const healthy: ModelHealthSample = { status: "succeeded", elapsedMs: 250, checkedAt: 1 };
     const rows = buildStarredTabRows({
       starredModels: [CODEX_HIGH_FAST, WORK_HIGH_FAST],
+      healthResults: {
+        [modelHealthKey("codex", "text", "gpt-5.5")]: failed,
+        [modelHealthKey("codex_work", "text", "gpt-5.5")]: healthy,
+      },
       modelOptionsFor: (_provider, instanceId) =>
         instanceId === "codex_work"
           ? [{ slug: "gpt-5.5", name: "GPT-5.5 (work)" }]
@@ -103,11 +110,72 @@ describe("account-scoped starred presets", () => {
       effortLevelsFor: () => [],
     });
 
-    expect(rows.map((row) => [row.instanceId, row.name, row.selected])).toEqual([
-      [undefined, "GPT-5.5", false],
-      ["codex_work", "GPT-5.5 (work)", true],
+    expect(rows.map((row) => [row.instanceId, row.name, row.selected, row.health])).toEqual([
+      [undefined, "GPT-5.5", false, failed],
+      ["codex_work", "GPT-5.5 (work)", true, healthy],
     ]);
     expect(rows[1]?.detail?.startsWith("Work")).toBe(true);
+  });
+});
+
+describe("account model health order", () => {
+  it("ranks healthy models fastest first, then slow, unknown, and failed across upstream groups", () => {
+    const models = [
+      ["failed", "First upstream"],
+      ["not-checked", "First upstream"],
+      ["slower-healthy", "Second upstream"],
+      ["unconfirmed", "Second upstream"],
+      ["slow", "Second upstream"],
+      ["fastest", "First upstream"],
+    ] as const;
+    const results = Object.fromEntries(
+      (
+        [
+          ["failed", "failed", 50],
+          ["slower-healthy", "succeeded", 410],
+          ["unconfirmed", "unconfirmed", 30],
+          ["slow", "succeeded", 25_000],
+          ["fastest", "succeeded", 350],
+        ] as const
+      ).map(([model, status, elapsedMs]) => [
+        modelHealthKey("omp_work", "text", model),
+        { status, elapsedMs, checkedAt: 1 },
+      ]),
+    );
+    const rows = buildProviderTabRows({
+      provider: "omp",
+      instanceId: "omp_work",
+      options: models.map(([slug, upstreamProviderName]) => ({
+        slug,
+        name: slug,
+        upstreamProviderName,
+      })),
+      query: "",
+      selectedModel: "failed",
+      healthResults: {
+        ...results,
+        [modelHealthKey("omp", "text", "not-checked")]: {
+          status: "succeeded",
+          elapsedMs: 1,
+          checkedAt: 1,
+        },
+        [modelHealthKey("omp_work", "image", "not-checked")]: {
+          status: "succeeded",
+          elapsedMs: 1,
+          checkedAt: 1,
+        },
+      },
+    });
+    expect(rows.map((row) => row.model)).toEqual([
+      "fastest",
+      "slower-healthy",
+      "slow",
+      "not-checked",
+      "unconfirmed",
+      "failed",
+    ]);
+    expect(rows[3]?.health).toBeUndefined();
+    expect(rows[5]).toMatchObject({ selectableModel: "failed", selected: true });
   });
 });
 

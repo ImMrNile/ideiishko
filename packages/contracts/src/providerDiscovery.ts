@@ -295,6 +295,27 @@ export const ProviderListModelsInput = Schema.Struct({
 });
 export type ProviderListModelsInput = typeof ProviderListModelsInput.Type;
 
+export const ProviderCheckModelInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  modelId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  kind: Schema.Literals(["text", "image", "video"]),
+});
+export type ProviderCheckModelInput = typeof ProviderCheckModelInput.Type;
+
+export const ProviderCheckModelResult = Schema.Struct({
+  status: Schema.Literals([
+    "succeeded",
+    "queued",
+    "unconfirmed",
+    "unsupported",
+    "unknown",
+    "failed",
+    "rateLimited",
+  ]),
+  elapsedMs: Schema.Int,
+});
+export type ProviderCheckModelResult = typeof ProviderCheckModelResult.Type;
+
 export const ProviderReasoningEffortDescriptor = Schema.Struct({
   value: TrimmedNonEmptyString,
   label: Schema.optional(TrimmedNonEmptyString),
