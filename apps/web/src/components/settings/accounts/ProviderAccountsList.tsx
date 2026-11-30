@@ -45,6 +45,15 @@ import { ProviderAccountAvatar } from "../../ProviderAccountMark";
 import { Button } from "../../ui/button";
 import { IconButton } from "../../ui/icon-button";
 import { StatusChip } from "../../ui/status-chip";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../../ui/dialog";
 import { Switch } from "../../ui/switch";
 import { toastManager } from "../../ui/toast";
 import {
@@ -156,14 +165,24 @@ export function ProviderAccountsList(props: {
     });
   };
 
+  const [accountPendingDelete, setAccountPendingDelete] = useState<ProviderInstanceOption | null>(
+    null,
+  );
+
   const removeAccount = (account: ProviderInstanceOption) => {
-    if (account.isDefault) return;
-    if (!window.confirm(t("settings:deleteAccountConfirmation", { value0: account.label }))) return;
-    props.updateSettings(removeManageableProviderInstance(props.settings, account.instanceId));
+    if (!account.isDefault) setAccountPendingDelete(account);
+  };
+
+  const confirmDeleteAccount = () => {
+    if (!accountPendingDelete) return;
+    props.updateSettings(
+      removeManageableProviderInstance(props.settings, accountPendingDelete.instanceId),
+    );
     toastManager.add({
       type: "success",
-      title: t("settings:accountDeleted", { value0: account.label }),
+      title: t("settings:accountDeleted", { value0: accountPendingDelete.label }),
     });
+    setAccountPendingDelete(null);
   };
 
   const renderListRow = (account: ProviderInstanceOption) => {
@@ -266,71 +285,104 @@ export function ProviderAccountsList(props: {
   };
 
   return (
-    <SettingsSectionShell
-      id={providerAccountsSectionId(provider)}
-      title={providerLabel}
-      translateTitle={false}
-      action={
-        <div className="flex shrink-0 items-center gap-2">
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            onClick={importInstance}
-            disabled={typeof window === "undefined" || !window.desktopBridge}
-            title={
-              typeof window === "undefined" || !window.desktopBridge
-                ? t("settings:directoryImportIsAvailableInTheIishkoDesktopApp")
-                : t("settings:useAnExistingDirectoryAsANewAccountWithout", {
-                    value0: providerLabel,
-                  })
-            }
-          >
-            <FolderOpenIcon className="size-3.5" />
-            {t("settings:importDirectory")}
-          </Button>
-          <Button type="button" size="xs" variant="outline" onClick={() => setAddDialogOpen(true)}>
-            <PlusIcon className="size-3.5" />
-            {t("settings:addAccount")}
-          </Button>
-        </div>
-      }
-    >
-      <div
-        role="list"
-        aria-label={t("settings:accounts2", { value0: providerLabel })}
-        tabIndex={0}
-        className={cn(
-          "max-h-[min(32rem,70dvh)] overflow-y-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]",
-          SETTINGS_CARD_CLASS_NAME,
-          SETTINGS_STACKED_ROWS_DIVIDER_CLASS_NAME,
-        )}
-      >
-        {accounts.map(renderListRow)}
-      </div>
-
-      {signInDialog}
-      <AddProviderAccountDialog
-        open={addDialogOpen}
-        onOpenChange={setAddDialogOpen}
-        providers={PROVIDER_VISIBILITY_OPTIONS.filter(
-          (option) => !props.settings.disabledProviders.includes(option.provider),
-        ).map((option) => ({
-          provider: option.provider,
-          label: option.title,
-        }))}
-        initialProvider={provider}
-        // Includes accounts of a missing driver, which the list does not show.
-        existingIds={
-          new Set([
-            ...allAccounts.map((option) => String(option.instanceId)),
-            ...Object.keys(props.settings.providerInstances),
-          ])
+    <>
+      <SettingsSectionShell
+        id={providerAccountsSectionId(provider)}
+        title={providerLabel}
+        translateTitle={false}
+        action={
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={importInstance}
+              disabled={typeof window === "undefined" || !window.desktopBridge}
+              title={
+                typeof window === "undefined" || !window.desktopBridge
+                  ? t("settings:directoryImportIsAvailableInTheIishkoDesktopApp")
+                  : t("settings:useAnExistingDirectoryAsANewAccountWithout", {
+                      value0: providerLabel,
+                    })
+              }
+            >
+              <FolderOpenIcon className="size-3.5" />
+              {t("settings:importDirectory")}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => setAddDialogOpen(true)}
+            >
+              <PlusIcon className="size-3.5" />
+              {t("settings:addAccount")}
+            </Button>
+          </div>
         }
-        configFieldsFor={providerAccountIdentityFields}
-        onAdd={addAccount}
-      />
-    </SettingsSectionShell>
+      >
+        <div
+          role="list"
+          aria-label={t("settings:accounts2", { value0: providerLabel })}
+          tabIndex={0}
+          className={cn(
+            "max-h-[min(32rem,70dvh)] overflow-y-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]",
+            SETTINGS_CARD_CLASS_NAME,
+            SETTINGS_STACKED_ROWS_DIVIDER_CLASS_NAME,
+          )}
+        >
+          {accounts.map(renderListRow)}
+        </div>
+
+        {signInDialog}
+        <AddProviderAccountDialog
+          open={addDialogOpen}
+          onOpenChange={setAddDialogOpen}
+          providers={PROVIDER_VISIBILITY_OPTIONS.filter(
+            (option) => !props.settings.disabledProviders.includes(option.provider),
+          ).map((option) => ({
+            provider: option.provider,
+            label: option.title,
+          }))}
+          initialProvider={provider}
+          // Includes accounts of a missing driver, which the list does not show.
+          existingIds={
+            new Set([
+              ...allAccounts.map((option) => String(option.instanceId)),
+              ...Object.keys(props.settings.providerInstances),
+            ])
+          }
+          configFieldsFor={providerAccountIdentityFields}
+          onAdd={addAccount}
+        />
+      </SettingsSectionShell>
+      <Dialog
+        open={accountPendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) setAccountPendingDelete(null);
+        }}
+      >
+        <DialogPopup>
+          <DialogHeader>
+            <DialogTitle>{t("settings:deleteAccount")}</DialogTitle>
+            <DialogDescription>
+              {t("settings:deleteAccountConfirmation", {
+                value0: accountPendingDelete?.label ?? "",
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel />
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setAccountPendingDelete(null)}>
+              {t("common:cancel")}
+            </Button>
+            <Button type="button" variant="destructive" onClick={confirmDeleteAccount}>
+              {t("workspace:edit_remove")}
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
+    </>
   );
 }
 

@@ -534,6 +534,7 @@
   "selectModelsToEnable": "After loading, select which coding, image, video and audio models should be available.",
   "finishAdding": "Add selected models",
   "accounts_editAccount": "Edit {{value0}}",
+  "deleteAccount": "Delete account",
   "accounts_deleteAccount": "Delete {{value0}}",
   "deleteAccountConfirmation": "Delete {{value0}} and its local configuration? This cannot be undone.",
   "accountDeleted": "Account {{value0}} deleted",

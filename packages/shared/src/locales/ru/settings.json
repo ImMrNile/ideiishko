@@ -534,6 +534,7 @@
   "selectModelsToEnable": "После загрузки выберите, какие модели для кода, изображений, видео и аудио будут доступны.",
   "finishAdding": "Добавить выбранные модели",
   "accounts_editAccount": "Редактировать {{value0}}",
+  "deleteAccount": "Удалить аккаунт",
   "accounts_deleteAccount": "Удалить {{value0}}",
   "deleteAccountConfirmation": "Удалить {{value0}} и его локальную конфигурацию? Действие нельзя отменить.",
   "accountDeleted": "Аккаунт {{value0}} удалён",
