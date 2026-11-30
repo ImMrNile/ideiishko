@@ -18,6 +18,7 @@ import { useState } from "react";
 
 import {
   getProviderInstanceOptions,
+  removeManageableProviderInstance,
   type AppSettings,
   type ProviderInstanceOption,
 } from "~/appSettings";
@@ -155,6 +156,16 @@ export function ProviderAccountsList(props: {
     });
   };
 
+  const removeAccount = (account: ProviderInstanceOption) => {
+    if (account.isDefault) return;
+    if (!window.confirm(t("settings:deleteAccountConfirmation", { value0: account.label }))) return;
+    props.updateSettings(removeManageableProviderInstance(props.settings, account.instanceId));
+    toastManager.add({
+      type: "success",
+      title: t("settings:accountDeleted", { value0: account.label }),
+    });
+  };
+
   const renderListRow = (account: ProviderInstanceOption) => {
     const instanceId = String(account.instanceId);
     const liveStatus = props.providerStatusByInstance.get(instanceId);
@@ -213,6 +224,27 @@ export function ProviderAccountsList(props: {
                   {t("chat:providerModelPicker_signIn")}
                 </Button>
               ) : null}
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                aria-label={t("settings:accounts_editAccount", { value0: account.label })}
+                onClick={() => props.onOpenAccount(instanceId)}
+              >
+                {t("workspace:edit")}
+              </Button>
+              {!account.isDefault ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="text-destructive"
+                  aria-label={t("settings:accounts_deleteAccount", { value0: account.label })}
+                  onClick={() => removeAccount(account)}
+                >
+                  {t("workspace:edit_remove")}
+                </Button>
+              ) : null}
               <Switch
                 checked={account.enabled}
                 onCheckedChange={(enabled) =>
@@ -267,7 +299,12 @@ export function ProviderAccountsList(props: {
       <div
         role="list"
         aria-label={t("settings:accounts2", { value0: providerLabel })}
-        className={cn(SETTINGS_CARD_CLASS_NAME, SETTINGS_STACKED_ROWS_DIVIDER_CLASS_NAME)}
+        tabIndex={0}
+        className={cn(
+          "max-h-[min(32rem,70dvh)] overflow-y-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]",
+          SETTINGS_CARD_CLASS_NAME,
+          SETTINGS_STACKED_ROWS_DIVIDER_CLASS_NAME,
+        )}
       >
         {accounts.map(renderListRow)}
       </div>

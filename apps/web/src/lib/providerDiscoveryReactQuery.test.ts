@@ -372,11 +372,11 @@ describe("providerModelsQueryOptions", () => {
   it("does not mask OMP's initial fetch with a placeholder", () => {
     // OMP has no static model fallback, so an empty placeholder would surface a
     // false "No matches" during its ~3s `omp models` discovery. OMP opts out of
-    // placeholderData to report a genuine `isLoading` pending state; other
-    // providers keep the placeholder to suppress refetch flicker.
+    // placeholderData to report a genuine `isLoading` pending state; Pi also
+    // avoids flickering the built-in catalog on every section navigation.
     expect(providerModelsQueryOptions({ provider: "omp" }).placeholderData).toBeUndefined();
     expect(providerModelsQueryOptions({ provider: "cursor" }).placeholderData).toBeDefined();
-    expect(providerModelsQueryOptions({ provider: "pi" }).placeholderData).toBeDefined();
+    expect(providerModelsQueryOptions({ provider: "pi" }).placeholderData).toBeUndefined();
   });
 
   it("preserves the cached catalog when a background refetch fails", async () => {

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   resolveAddProviderAccountFields,
+  filterAddProviderModels,
+  toggleAddProviderModelSelection,
   type AddProviderAccountConfigField,
 } from "./AddProviderAccountDialog";
 
@@ -68,5 +70,24 @@ describe("resolveAddProviderAccountFields", () => {
       ],
       environmentIncomplete: false,
     });
+  });
+});
+
+describe("add-provider model selection", () => {
+  const models = [
+    { id: "text-model", name: "Text model", kind: "text" as const },
+    { id: "image-model", name: "Image model", kind: "image" as const },
+    { id: "video-model", name: "Video model", kind: "video" as const },
+  ];
+
+  it("searches by model name and preserves category metadata", () => {
+    expect(filterAddProviderModels(models, "image")).toEqual([models[1]]);
+    expect(filterAddProviderModels(models, "video-model")).toEqual([models[2]]);
+  });
+
+  it("toggles individual models without enabling the others", () => {
+    const disabled = toggleAddProviderModelSelection(new Set(), "image-model");
+    expect([...disabled]).toEqual(["image-model"]);
+    expect(toggleAddProviderModelSelection(disabled, "image-model").size).toBe(0);
   });
 });

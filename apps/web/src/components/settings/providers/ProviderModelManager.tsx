@@ -18,11 +18,13 @@ import { ChevronDownIcon, RefreshCwIcon } from "~/lib/icons";
 import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
 import { Button } from "~/components/ui/button";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
+import { SearchInput } from "~/components/ui/search-input";
 import {
   compareModelHealth,
   getModelHealthTone,
   modelHealthKey,
   MODEL_HEALTH_DOT,
+  type ModelHealthSample,
   refreshModelHealth,
   useModelHealthStore,
 } from "~/lib/modelHealth";
@@ -37,6 +39,16 @@ function catalogIssue(error: string) {
   if (/dns|enotfound|eai_again/i.test(error)) return "settings:modelCatalogDns";
   if (/\b(?:401|403)\b/i.test(error)) return "settings:modelCatalogAuth";
   return "settings:modelCatalogFailed";
+}
+
+function modelHealthStatus(sample?: ModelHealthSample) {
+  const tone = getModelHealthTone(sample);
+  return sample?.status === "rateLimited" ||
+    sample?.status === "queued" ||
+    sample?.status === "unconfirmed" ||
+    sample?.status === "unsupported"
+    ? sample.status
+    : tone;
 }
 
 function ModelCheckbox({
@@ -78,6 +90,7 @@ export function ProviderModelManager({
   const [checkFailed, setCheckFailed] = useState(false);
   const results = useModelHealthStore((state) => state.results);
   const [errorByInstance, setErrorByInstance] = useState<Partial<Record<string, string>>>({});
+  const [searchByInstance, setSearchByInstance] = useState<Partial<Record<string, string>>>({});
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   const { runtimeModelsByProviderInstance, instanceModelDiscovery, refreshModels } =
     useProviderModelCatalog({
@@ -289,13 +302,7 @@ export function ProviderModelManager({
       {view === "models" &&
         modelRows.map(({ instance, kind, id, name, vision, key, sample }) => {
           const tone = getModelHealthTone(sample);
-          const status =
-            sample?.status === "rateLimited" ||
-            sample?.status === "queued" ||
-            sample?.status === "unconfirmed" ||
-            sample?.status === "unsupported"
-              ? sample.status
-              : tone;
+          const status = modelHealthStatus(sample);
           return (
             <div
               key={key}
@@ -353,160 +360,238 @@ export function ProviderModelManager({
           );
         })}
 
-      {view === "providers" &&
-        rows.map(({ instance, codingModels, mediaModels, total }) => {
-          const expanded = openInstanceId === instance.instanceId;
-          const disabled = disabledModelIdsForInstance(settings, instance.instanceId);
-          const enabled =
-            codingModels.filter((model) => !disabled.has(model.slug)).length +
-            mediaModels.filter((model) => !disabled.has(model.modelId)).length;
+      {view === "providers" && rows.length > 0 ? (
+        <div
+          role="region"
+          aria-label={t("settings:discoveredModels")}
+          tabIndex={0}
+          className="flex max-h-[min(28rem,70dvh)] flex-col gap-3 overflow-y-auto overscroll-contain pe-1 outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]"
+        >
+          {rows.map(({ instance, codingModels, mediaModels, total }) => {
+            const expanded = openInstanceId === instance.instanceId;
+            const disabled = disabledModelIdsForInstance(settings, instance.instanceId);
+            const enabledCodingModels = codingModels.filter((model) => !disabled.has(model.slug));
+            const enabled =
+              enabledCodingModels.length +
+              mediaModels.filter((model) => !disabled.has(model.modelId)).length;
+            const search = searchByInstance[instance.instanceId] ?? "";
+            const normalizedSearch = search.trim().toLowerCase();
+            const matchesSearch = (name: string, id: string) =>
+              !normalizedSearch ||
+              name.toLowerCase().includes(normalizedSearch) ||
+              id.toLowerCase().includes(normalizedSearch);
+            const filteredCodingModels = codingModels.filter((model) =>
+              matchesSearch(model.name, model.slug),
+            );
+            const filteredMediaModels = mediaModels.filter((model) =>
+              matchesSearch(model.name, model.modelId),
+            );
+            const instanceChecking = enabledCodingModels.some((model) => {
+              const key = modelHealthKey(instance.instanceId, "text", model.slug);
+              return checking === key || activeKeys.includes(key);
+            });
 
-          return (
-            <section
-              key={instance.instanceId}
-              className="rounded-xl border border-border bg-card/30"
-            >
-              <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                  aria-expanded={expanded}
-                  onClick={() => setExpandedInstanceId(expanded ? null : instance.instanceId)}
-                >
-                  <ChevronDownIcon
-                    className={`size-3.5 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`}
-                    aria-hidden
-                  />
-                  <span className="truncate text-ui-sm font-medium text-foreground">
-                    <span
+            return (
+              <section
+                key={instance.instanceId}
+                className="shrink-0 rounded-xl border border-border bg-card/30"
+              >
+                <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    aria-expanded={expanded}
+                    onClick={() => setExpandedInstanceId(expanded ? null : instance.instanceId)}
+                  >
+                    <ChevronDownIcon
+                      className={`size-3.5 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`}
                       aria-hidden
-                      className={`me-2 inline-block size-2 rounded-full ${errorByInstance[instance.instanceId] || instanceModelDiscovery?.errors[instance.instanceId] || mediaQuery.data?.errors.some((error) => error.providerInstanceId === instance.instanceId) ? MODEL_HEALTH_DOT.failed : MODEL_HEALTH_DOT.healthy}`}
                     />
-                    {instance.label}
-                  </span>
-                  <span className="shrink-0 text-ui-xs text-muted-foreground">
-                    {enabled}/{total}
-                  </span>
-                </button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => void refreshCatalogs(instance.instanceId)}
-                  disabled={refreshing}
-                >
-                  {t("settings:refreshModels")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setAllModels(instance.instanceId, true)}
-                >
-                  {t("settings:enableAllModels")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setAllModels(instance.instanceId, false)}
-                >
-                  {t("settings:disableAllModels")}
-                </Button>
-              </div>
-              <DisclosureRegion open={expanded}>
-                <div className="flex flex-col gap-3 border-t border-border px-3 py-3">
-                  {codingModels.length > 0 ? (
-                    <div>
-                      <h4 className="mb-2 text-ui-xs font-semibold text-muted-foreground">
-                        {t("settings:modelsChat")}
-                      </h4>
-                      <div className="flex flex-col gap-1.5">
-                        {codingModels.map((model) => {
-                          const checked = !disabled.has(model.slug);
-                          const tone = getModelHealthTone(
-                            results[modelHealthKey(instance.instanceId, "text", model.slug)],
-                          );
-                          return (
-                            <label
-                              key={model.slug}
-                              className="flex min-w-0 items-center gap-2 text-ui-sm"
-                            >
-                              <ModelCheckbox
-                                checked={checked}
-                                label={`${instance.label}: ${model.name}`}
-                                onChange={() => toggleModel(instance.instanceId, model.slug)}
-                              />
-                              <span
-                                role="img"
-                                aria-label={t(`settings:modelHealth_${tone}`)}
-                                title={t(`settings:modelHealth_${tone}`)}
-                                className={`size-2 shrink-0 rounded-full ${MODEL_HEALTH_DOT[tone]}`}
-                              />
-                              <span className="min-w-0 flex-1 truncate text-foreground">
-                                {model.name}
-                              </span>
-                              <code className="hidden truncate text-ui-xs text-muted-foreground sm:inline">
-                                {model.slug}
-                              </code>
-                              {model.supportsImageInput === true ? (
-                                <span className="rounded-full border border-border px-1.5 text-ui-xs">
-                                  {t("settings:modelVision")}
-                                </span>
-                              ) : null}
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {(
-                    [
-                      ["image", t("settings:modelsImageGeneration")],
-                      ["video", t("settings:modelsVideoGeneration")],
-                      ["audio", t("settings:modelsAudioGeneration")],
-                    ] satisfies ReadonlyArray<readonly [MediaModelDescriptor["kind"], string]>
-                  ).map(([kind, title]) => {
-                    const models = mediaModels.filter((model) => model.kind === kind);
-                    return models.length > 0 ? (
-                      <div key={title}>
+                    <span className="truncate text-ui-sm font-medium text-foreground">
+                      <span
+                        aria-hidden
+                        className={`me-2 inline-block size-2 rounded-full ${errorByInstance[instance.instanceId] || instanceModelDiscovery?.errors[instance.instanceId] || mediaQuery.data?.errors.some((error) => error.providerInstanceId === instance.instanceId) ? MODEL_HEALTH_DOT.failed : MODEL_HEALTH_DOT.healthy}`}
+                      />
+                      {instance.label}
+                    </span>
+                    <span className="shrink-0 text-ui-xs text-muted-foreground">
+                      {enabled}/{total}
+                    </span>
+                  </button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    aria-label={`${instance.label}: ${t(instanceChecking ? "settings:checkingSetup" : "settings:modelHealthRefresh")}`}
+                    title={t("settings:modelHealthBatchHint")}
+                    disabled={checking !== null || enabledCodingModels.length === 0}
+                    onClick={() => {
+                      setCheckFailed(false);
+                      void refreshModelHealth(
+                        enabledCodingModels.map((model) => ({
+                          key: modelHealthKey(instance.instanceId, "text", model.slug),
+                          input: {
+                            instanceId: instance.instanceId,
+                            kind: "text",
+                            modelId: model.resolvedModel ?? model.slug,
+                          },
+                        })),
+                      ).catch(() => setCheckFailed(true));
+                    }}
+                  >
+                    {t(instanceChecking ? "settings:checkingSetup" : "settings:modelHealthRefresh")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void refreshCatalogs(instance.instanceId)}
+                    disabled={refreshing}
+                  >
+                    {t("settings:refreshModels")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setAllModels(instance.instanceId, true)}
+                  >
+                    {t("settings:enableAllModels")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setAllModels(instance.instanceId, false)}
+                  >
+                    {t("settings:disableAllModels")}
+                  </Button>
+                </div>
+                <DisclosureRegion open={expanded}>
+                  <div className="flex flex-col gap-3 border-t border-border px-3 py-3">
+                    <SearchInput
+                      type="search"
+                      nativeInput
+                      aria-label={`${instance.label}: ${t("chat:searchModels")}`}
+                      placeholder={t("chat:searchModels2")}
+                      value={search}
+                      onChange={(event) =>
+                        setSearchByInstance((current) => ({
+                          ...current,
+                          [instance.instanceId]: event.target.value,
+                        }))
+                      }
+                      spellCheck={false}
+                    />
+                    {normalizedSearch &&
+                    filteredCodingModels.length === 0 &&
+                    filteredMediaModels.length === 0 ? (
+                      <p role="status" className="text-ui-sm text-muted-foreground">
+                        {t("common:noResults")}
+                      </p>
+                    ) : null}
+                    {filteredCodingModels.length > 0 ? (
+                      <div>
                         <h4 className="mb-2 text-ui-xs font-semibold text-muted-foreground">
-                          {title}
+                          {t("settings:modelsChat")}
                         </h4>
                         <div className="flex flex-col gap-1.5">
-                          {models.map((model) => {
-                            const tone = getModelHealthTone(
-                              results[modelHealthKey(instance.instanceId, kind, model.modelId)],
-                            );
+                          {filteredCodingModels.map((model) => {
+                            const checked = !disabled.has(model.slug);
+                            const sample =
+                              results[modelHealthKey(instance.instanceId, "text", model.slug)];
+                            const tone = getModelHealthTone(sample);
+                            const status = modelHealthStatus(sample);
                             return (
                               <label
-                                key={model.modelId}
-                                className="flex min-w-0 items-center gap-2 text-ui-sm"
+                                key={model.slug}
+                                className="flex min-w-0 flex-wrap items-center gap-2 text-ui-sm"
                               >
                                 <ModelCheckbox
-                                  checked={!disabled.has(model.modelId)}
+                                  checked={checked}
                                   label={`${instance.label}: ${model.name}`}
-                                  onChange={() => toggleModel(instance.instanceId, model.modelId)}
+                                  onChange={() => toggleModel(instance.instanceId, model.slug)}
                                 />
                                 <span
-                                  role="img"
-                                  aria-label={t(`settings:modelHealth_${tone}`)}
-                                  title={t(`settings:modelHealth_${tone}`)}
+                                  aria-hidden
                                   className={`size-2 shrink-0 rounded-full ${MODEL_HEALTH_DOT[tone]}`}
                                 />
                                 <span className="min-w-0 flex-1 truncate text-foreground">
                                   {model.name}
+                                </span>
+                                <code className="hidden truncate text-ui-xs text-muted-foreground sm:inline">
+                                  {model.slug}
+                                </code>
+                                {model.supportsImageInput === true ? (
+                                  <span className="rounded-full border border-border px-1.5 text-ui-xs">
+                                    {t("settings:modelVision")}
+                                  </span>
+                                ) : null}
+                                <span className="ms-auto text-right text-ui-xs text-muted-foreground">
+                                  {t(`settings:modelHealth_${status}`)}
+                                  {sample && sample.elapsedMs > 0
+                                    ? ` · ${t("settings:modelHealthMs", { count: sample.elapsedMs })}`
+                                    : ""}
                                 </span>
                               </label>
                             );
                           })}
                         </div>
                       </div>
-                    ) : null;
-                  })}
-                </div>
-              </DisclosureRegion>
-            </section>
-          );
-        })}
+                    ) : null}
+
+                    {(
+                      [
+                        ["image", t("settings:modelsImageGeneration")],
+                        ["video", t("settings:modelsVideoGeneration")],
+                        ["audio", t("settings:modelsAudioGeneration")],
+                      ] satisfies ReadonlyArray<readonly [MediaModelDescriptor["kind"], string]>
+                    ).map(([kind, title]) => {
+                      const models = filteredMediaModels.filter((model) => model.kind === kind);
+                      return models.length > 0 ? (
+                        <div key={title}>
+                          <h4 className="mb-2 text-ui-xs font-semibold text-muted-foreground">
+                            {title}
+                          </h4>
+                          <div className="flex flex-col gap-1.5">
+                            {models.map((model) => {
+                              const sample =
+                                results[modelHealthKey(instance.instanceId, kind, model.modelId)];
+                              const tone = getModelHealthTone(sample);
+                              const status = modelHealthStatus(sample);
+                              return (
+                                <label
+                                  key={model.modelId}
+                                  className="flex min-w-0 flex-wrap items-center gap-2 text-ui-sm"
+                                >
+                                  <ModelCheckbox
+                                    checked={!disabled.has(model.modelId)}
+                                    label={`${instance.label}: ${model.name}`}
+                                    onChange={() => toggleModel(instance.instanceId, model.modelId)}
+                                  />
+                                  <span
+                                    aria-hidden
+                                    className={`size-2 shrink-0 rounded-full ${MODEL_HEALTH_DOT[tone]}`}
+                                  />
+                                  <span className="min-w-0 flex-1 truncate text-foreground">
+                                    {model.name}
+                                  </span>
+                                  <span className="ms-auto text-right text-ui-xs text-muted-foreground">
+                                    {t(`settings:modelHealth_${status}`)}
+                                    {sample && sample.elapsedMs > 0
+                                      ? ` · ${t("settings:modelHealthMs", { count: sample.elapsedMs })}`
+                                      : ""}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : null;
+                    })}
+                  </div>
+                </DisclosureRegion>
+              </section>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 }

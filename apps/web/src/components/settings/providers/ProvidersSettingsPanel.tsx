@@ -35,6 +35,7 @@ import { useProviderStatusesForLocalConfig } from "~/hooks/useProviderStatusesFo
 import { useRefreshProviderStatusesNow } from "~/hooks/useProviderStatusRefresh";
 import { useTranslation } from "~/i18n";
 import { pluralize } from "~/i18n/pluralize";
+import { patchInstanceDisabledModels } from "~/lib/providerModelVisibility";
 import { Loader2Icon, PlusIcon } from "~/lib/icons";
 import { findUsableProviderStatus, providerStatusInstanceKey } from "~/lib/providerAvailability";
 import { providerSetupStatusLabel } from "~/lib/providerSetupStatus";
@@ -76,6 +77,7 @@ import {
 import {
   AddProviderAccountDialog,
   type AddProviderAccountInput,
+  type AddProviderModelChoice,
 } from "../accounts/AddProviderAccountDialog";
 import {
   createProviderAccountInstance,
@@ -151,6 +153,8 @@ export function ProvidersSettingsPanel({
   const [providerEnablementMutationPending, setProviderEnablementMutationPending] = useState(false);
   const [disabledProvidersOpen, setDisabledProvidersOpen] = useState(false);
   const [customProviderDialogOpen, setCustomProviderDialogOpen] = useState(false);
+  const [customProviderInstanceId, setCustomProviderInstanceId] =
+    useState<ProviderInstanceId | null>(null);
   const hiddenProviderSet = useMemo(
     () => new Set<ProviderKind>(settings.hiddenProviders),
     [settings.hiddenProviders],
@@ -206,6 +210,7 @@ export function ProvidersSettingsPanel({
       },
     });
     const instanceId = input.instanceId as ProviderInstanceId;
+    setCustomProviderInstanceId(instanceId);
     const saved = await ensureNativeApi().server.getSettings();
     if (!saved.providerInstances[instanceId]) throw new Error("Provider could not be saved");
     try {
@@ -214,20 +219,34 @@ export function ProvidersSettingsPanel({
         instanceId,
         refresh: "now",
       });
-      if (catalog.error || catalog.degraded || !catalog.models.length)
-        throw new Error("Catalog not verified");
+      const mediaCatalog = await ensureNativeApi().media.listModels({});
+      const choices: AddProviderModelChoice[] = [
+        ...catalog.models.map((model) => ({
+          id: model.slug,
+          name: model.name,
+          kind: "text" as const,
+        })),
+        ...mediaCatalog.models
+          .filter((model) => model.providerInstanceId === instanceId)
+          .map((model) => ({ id: model.modelId, name: model.name, kind: model.kind })),
+      ];
+      if (!choices.length) throw new Error("No models were discovered");
+      if (catalog.error || catalog.degraded || !catalog.models.length) {
+        toastManager.add({ type: "warning", title: t("settings:modelCatalogFailed") });
+      }
+      toastManager.add({
+        type: "success",
+        title: t("settings:accountAdded"),
+        description: t("settings:accountWasAdded", {
+          value0: t("settings:openAiCompatibleProvider"),
+          value1: input.displayName || input.instanceId,
+        }),
+      });
+      return choices;
     } catch {
       toastManager.add({ type: "warning", title: t("settings:modelCatalogFailed") });
-      return;
+      throw new Error("Catalog not verified");
     }
-    toastManager.add({
-      type: "success",
-      title: t("settings:accountAdded"),
-      description: t("settings:accountWasAdded", {
-        value0: t("settings:openAiCompatibleProvider"),
-        value1: input.displayName || input.instanceId,
-      }),
-    });
   };
   const providerSetupStatusByProvider = new Map(
     enabledProviderOptions.map(
@@ -692,6 +711,14 @@ export function ProvidersSettingsPanel({
         title={t("settings:addOpenAiCompatibleProvider")}
         description={t("settings:openAiCompatibleSetupDescription")}
         onAdd={addCustomProvider}
+        onFinish={(disabledModels) => {
+          if (!customProviderInstanceId) {
+            return Promise.reject(new Error("Provider instance is not selected"));
+          }
+          return updateSettingsAndWait(
+            patchInstanceDisabledModels(settings, customProviderInstanceId, disabledModels),
+          );
+        }}
       />
     </div>
   );

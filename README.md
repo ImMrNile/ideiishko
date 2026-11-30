@@ -15,7 +15,7 @@
 | Windows 10/11 x64 | `IISHKO-IDE-<версия>-x64.exe` (установщик NSIS)                  |
 | Linux x64         | `IISHKO-IDE-<версия>-x86_64.AppImage` (`chmod +x`, затем запуск) |
 
-**Windows:** запустите `.exe` и пройдите мастер NSIS. У неподписанной сборки Windows может показать предупреждение SmartScreen. Портативный ZIP не поддерживается.
+**Windows:** если в релизе есть `IISHKO-IDE-<версия>-x64.exe`, запустите его и пройдите мастер NSIS. У неподписанной сборки Windows может показать предупреждение SmartScreen. Если `.exe` в релизе нет, скачивание через **Code → Download ZIP** не заменит установщик: это архив исходников. Старый portable ZIP, собранный на Linux, не поддерживается. См. [сборку и диагностику на Windows](#windows-x64).
 
 **Linux:** в каталоге с загруженным AppImage выполните:
 
@@ -108,14 +108,25 @@ bun run i18n:check
 
 ## Сборка
 
-**Windows x64:** на Windows установите Visual Studio Build Tools с компонентами C++ и Windows SDK, затем выполните из корня репозитория:
+### Windows x64
+
+Собирайте NSIS-установщик на Windows 10/11 x64. Нужны Git, Bun и Node указанных выше версий, Visual Studio Build Tools с нагрузкой **Desktop development with C++** и Windows SDK. Выполните в PowerShell:
 
 ```powershell
+git clone https://github.com/ImMrNile/ideiishko.git
+Set-Location ideiishko
 bun install --frozen-lockfile
 bun run dist:desktop:win
+Get-ChildItem .\release\IISHKO-IDE-*-x64.exe
 ```
 
-**Linux x64:** нужны Rust 1.97.1 и dev-пакеты X11/GTK для сборки Cua-драйвера:
+Если репозиторий уже клонирован, начните с `bun install` из его корня. После сборки запустите полученный `.exe` и откройте установленное приложение из меню «Пуск». Проверяйте именно установленную копию, а не `electron.exe` или файлы из каталога сборки.
+
+**Ошибка `0x00000003`:** если это код Win32, он означает `ERROR_PATH_NOT_FOUND` («Не найден указанный путь»). Сам код не указывает, какой путь отсутствует. Зафиксируйте, когда произошёл сбой: в мастере NSIS или после установки при запуске приложения. Для диагностики сохраните полный текст ошибки, имя и источник `.exe`, версию и архитектуру Windows. Если запускался старый portable ZIP, повторите проверку с NSIS-сборкой, полученной на Windows. Перед публикацией логов удалите из них ключи, токены и личные пути.
+
+### Linux x64
+
+Нужны Rust 1.97.1 и dev-пакеты X11/GTK для сборки Cua-драйвера:
 
 ```sh
 bun install --frozen-lockfile

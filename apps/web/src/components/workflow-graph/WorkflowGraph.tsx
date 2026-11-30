@@ -503,9 +503,6 @@ export function WorkflowGraph({
             {labels.cancelConnect}
           </button>
         ) : null}
-        <div className="hidden max-w-64 text-ui-xs text-muted-foreground sm:block">
-          {labels.emptyCanvas}
-        </div>
         {expanded ? (
           <DialogClose className="ml-auto" render={<Button variant="outline" />}>
             <XIcon aria-hidden="true" />
@@ -562,6 +559,11 @@ export function WorkflowGraph({
               <div className="rounded-full border border-primary/30 bg-background/95 px-3 py-1.5 text-ui-xs font-medium text-primary shadow-sm">
                 {labels.dropMedia}
               </div>
+            </div>
+          ) : null}
+          {value.nodeOrder.length === 0 && !isDropActive ? (
+            <div className="pointer-events-none absolute top-4 left-4 max-w-[calc(100%-2rem)] rounded-xl border border-dashed border-border bg-background/85 px-3 py-2 text-ui-sm text-muted-foreground">
+              {labels.emptyCanvas}
             </div>
           ) : null}
           <svg

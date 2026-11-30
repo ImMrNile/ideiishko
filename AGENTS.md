@@ -59,6 +59,12 @@ Write replies and completion reports as a TL;DR: the result first, then only wha
 
 ## Verification and completion
 
+### Windows installer triage
+
+- Use the [Windows build instructions](README.md#windows-x64). Build the NSIS installer on Windows x64 with the pinned Bun and Node versions, Visual Studio C++ Build Tools, and Windows SDK. Do not substitute a source ZIP, a Linux-built portable ZIP, or a package with native rebuild disabled.
+- For `0x00000003`, distinguish an NSIS install failure from an Electron launch failure. Record the full error, artifact name and origin, and Windows version and architecture. Treat `ERROR_PATH_NOT_FOUND` as a lead, not as proof of which file or directory is missing. Redact secrets and private paths in shared logs.
+- Run `bun run windows-runtime:check` when changing platform or process boundaries. Before reporting a working installer, install the produced `.exe` in an isolated Windows profile or VM and launch it from the Start menu. Record which checks actually ran. Linux packaging and source checks alone do not verify Windows installation.
+
 Migration changes require an independent review of data preservation, replay safety, and backup/recovery.
 
 Keep unrelated formatter changes out of logic commits. If those formatting changes are necessary, place them in a separate format-only commit.

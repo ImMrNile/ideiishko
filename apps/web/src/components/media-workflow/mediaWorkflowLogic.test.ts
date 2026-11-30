@@ -6,6 +6,7 @@ import {
   bytesToBase64,
   canStartGeneration,
   isSupportedMediaFile,
+  describeMediaError,
   mediaModelKey,
   selectDefaultMediaModel,
 } from "./mediaWorkflowLogic";
@@ -84,5 +85,24 @@ describe("media workflow files", () => {
         name: "image-job-1.png",
       },
     ]);
+  });
+});
+
+describe("media errors", () => {
+  it("explains provider failures instead of exposing only an HTTP code", () => {
+    expect(describeMediaError("HTTP 5000 upstream", "fallback")).toBe(
+      "media:generationUnavailable",
+    );
+    expect(describeMediaError("HTTP 401 invalid API key", "fallback")).toBe(
+      "media:generationAuthError",
+    );
+    expect(describeMediaError("HTTP 429 quota exceeded", "fallback")).toBe(
+      "media:generationRateLimited",
+    );
+    expect(describeMediaError("socket timed out", "fallback")).toBe(
+      "media:generationConnectionError",
+    );
+    expect(describeMediaError("unsupported output", "fallback")).toBe("unsupported output");
+    expect(describeMediaError("", "fallback")).toBe("fallback");
   });
 });

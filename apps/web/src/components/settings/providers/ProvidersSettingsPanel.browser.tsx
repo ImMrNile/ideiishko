@@ -14,6 +14,7 @@ const harness = vi.hoisted(() => ({
   invalidate: vi.fn(async () => {}),
   getSettings: vi.fn(),
   listModels: vi.fn(),
+  mediaListModels: vi.fn(),
 }));
 
 vi.mock("~/nativeApi", async (importOriginal) => ({
@@ -21,6 +22,7 @@ vi.mock("~/nativeApi", async (importOriginal) => ({
   ensureNativeApi: () => ({
     server: { getSettings: harness.getSettings },
     provider: { listModels: harness.listModels },
+    media: { listModels: harness.mediaListModels },
   }),
 }));
 
@@ -66,6 +68,8 @@ const props = {
 beforeEach(() => {
   harness.reconciled = true;
   harness.refresh.mockReset();
+  harness.listModels.mockReset();
+  harness.mediaListModels.mockReset();
   harness.statuses = PROVIDER_DESCRIPTORS.map(({ kind }) => ({
     provider: kind,
     instanceId: kind,
@@ -308,7 +312,10 @@ it("adds an OpenAI-compatible provider with endpoint, secret and automatic model
   const updateSettingsAndWait = vi.fn(async () => {});
   harness.getSettings.mockResolvedValueOnce({ providerInstances: { pi_numes: {} } });
   harness.listModels.mockResolvedValueOnce({ models: [{ slug: "model-a", name: "Model A" }] });
-  await render(<ProvidersSettingsPanel {...props} updateSettingsAndWait={updateSettingsAndWait} />);
+  harness.mediaListModels.mockResolvedValueOnce({ models: [], errors: [] });
+  const result = await render(
+    <ProvidersSettingsPanel {...props} updateSettingsAndWait={updateSettingsAndWait} />,
+  );
 
   await page.getByRole("button", { name: "Add OpenAI-compatible provider", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add OpenAI-compatible provider" });
@@ -344,6 +351,26 @@ it("adds an OpenAI-compatible provider with endpoint, secret and automatic model
       refresh: "now",
     }),
   );
+  await result.rerender(
+    <ProvidersSettingsPanel
+      {...props}
+      settings={{
+        ...props.settings,
+        providerInstances: {
+          ...props.settings.providerInstances,
+          pi_numes: { driver: "pi", displayName: "Numes", enabled: true },
+        },
+      }}
+      updateSettingsAndWait={updateSettingsAndWait}
+    />,
+  );
+  await dialog.getByRole("checkbox", { name: /Model A/ }).click();
+  await dialog.getByRole("button", { name: "Add selected models", exact: true }).click();
+  expect(updateSettingsAndWait).toHaveBeenLastCalledWith({
+    providerInstances: expect.objectContaining({
+      pi_numes: expect.objectContaining({ config: { disabledModels: ["model-a"] } }),
+    }),
+  });
 });
 
 it("resets the whole agents list, including enablement, from one header action", async () => {

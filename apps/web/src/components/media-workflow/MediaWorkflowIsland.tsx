@@ -47,6 +47,7 @@ import {
 } from "~/components/workflow-graph/workflowGraphLogic";
 import {
   mediaModelKey,
+  describeMediaError,
   selectDefaultMediaModel,
   isSupportedMediaFile,
   readMediaFileAsBase64,
@@ -110,7 +111,11 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
   const setPrompt = useStudioUiStore((state) => state.setPrompt);
   const catalog = useQuery(mediaModelCatalogOptions());
   const models = catalog.data?.models;
-  const modelsError = catalog.isError ? t("media:loadFailed") : catalog.data?.errors[0]?.message;
+  const modelsError = catalog.isError
+    ? t("media:loadFailed")
+    : catalog.data?.errors[0]?.message
+      ? describeMediaError(catalog.data.errors[0].message, t("media:loadFailed"))
+      : undefined;
   const [workspaceOptions, setWorkspaceOptions] = useState(DEFAULT_GENERATION_OPTIONS);
   const workspaceModelKey = useStudioUiStore((state) => state.selectedKey);
   const setWorkspaceModelKey = useStudioUiStore((state) => state.setSelectedKey);
@@ -444,10 +449,16 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
       try {
         const result = await ensureNativeApi().media.generate(request);
         await recordGeneration(applyStudioGenerationResult(generation, result));
-        if (result.status === "unknown") setError(result.message ?? t("media:unknown"));
-      } catch {
+        if (result.status === "unknown")
+          setError(describeMediaError(result.message ?? "", t("media:unknown")));
+      } catch (error) {
         await recordGeneration({ ...generation, status: "failed" });
-        setError(t("media:generationFailed"));
+        setError(
+          describeMediaError(
+            error instanceof Error ? error.message : String(error),
+            t("media:generationFailed"),
+          ),
+        );
       }
     },
     [
@@ -575,9 +586,14 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
         if (useStudioUiStore.getState().generations.find((row) => row.id === id) === generation) {
           await recordGeneration(applyStudioGenerationResult(generation, result));
         }
-      } catch {
+      } catch (error) {
         // A failed status check does not prove the provider job failed.
-        setError(t("media:generationFailed"));
+        setError(
+          describeMediaError(
+            error instanceof Error ? error.message : String(error),
+            t("media:unknown"),
+          ),
+        );
       } finally {
         inFlight.delete(id);
         setRefreshingIds(new Set(inFlight));
@@ -710,7 +726,9 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
         </div>
       )}
       {!visibleModels.length && !modelsError && (
-        <p className="text-ui-sm text-muted-foreground">{t("media:notConfigured")}</p>
+        <p role="status" className="text-ui-sm text-muted-foreground">
+          {t("media:noGenerativeModels")}
+        </p>
       )}
       {visibleModels.length > 0 && (
         <Menu>
@@ -1223,11 +1241,21 @@ export function MediaWorkflowIsland({ mode = "island" }: { mode?: "island" | "ro
           </div>
 
           <div
-            className="mx-auto w-full max-w-6xl flex-1 px-3 pb-8 sm:px-6 sm:pb-10 lg:px-8 lg:pb-12"
+            className={
+              activeTab === "workflow"
+                ? "w-full flex-1 px-3 pb-6 sm:px-4 sm:pb-8"
+                : "mx-auto w-full max-w-6xl flex-1 px-3 pb-8 sm:px-6 sm:pb-10 lg:px-8 lg:pb-12"
+            }
             id={`studio-panel-${activeTab}`}
             role="tabpanel"
           >
-            <div className="rounded-2xl border border-[var(--color-border)] bg-card p-4 shadow-sm sm:p-6 lg:p-8">
+            <div
+              className={
+                activeTab === "workflow"
+                  ? "space-y-4"
+                  : "rounded-2xl border border-[var(--color-border)] bg-card p-4 shadow-sm sm:p-6 lg:p-8"
+              }
+            >
               {activeTab === "workflow" && (
                 <div className="space-y-6 sm:space-y-8">
                   <section className="space-y-4">

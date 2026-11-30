@@ -29,6 +29,7 @@ import {
   DialogTitle,
 } from "../../ui/dialog";
 import { Input } from "../../ui/input";
+import { SearchInput } from "../../ui/search-input";
 import { SelectItem } from "../../ui/select";
 import { ProviderAccentColorControl } from "./ProviderAccentColorControl";
 import { SettingsSelectControl } from "../SettingControls";
@@ -54,6 +55,33 @@ export type AddProviderAccountInput = {
   readonly config: Readonly<Record<string, string>>;
   readonly environment: ProviderInstanceEnvironment;
 };
+
+export type AddProviderModelChoice = {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: "text" | "image" | "video" | "audio";
+};
+
+export function toggleAddProviderModelSelection(
+  current: ReadonlySet<string>,
+  id: string,
+): ReadonlySet<string> {
+  const next = new Set(current);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return next;
+}
+
+export function filterAddProviderModels(
+  models: readonly AddProviderModelChoice[],
+  search: string,
+): readonly AddProviderModelChoice[] {
+  const query = search.trim().toLowerCase();
+  if (!query) return models;
+  return models.filter(
+    (model) => model.name.toLowerCase().includes(query) || model.id.toLowerCase().includes(query),
+  );
+}
 
 export function resolveAddProviderAccountFields(
   fields: ReadonlyArray<AddProviderAccountConfigField>,
@@ -95,7 +123,11 @@ export function AddProviderAccountDialog(props: {
   requireEnvironmentFields?: boolean;
   title?: string;
   description?: string;
-  onAdd: (input: AddProviderAccountInput) => void | Promise<void>;
+  onAdd: (
+    input: AddProviderAccountInput,
+  ) => void | readonly AddProviderModelChoice[] | Promise<void | readonly AddProviderModelChoice[]>;
+  /** Applies the models the user chose to hide after the catalog is loaded. */
+  onFinish?: (disabledModels: ReadonlySet<string>) => void | Promise<void>;
 }) {
   const { t } = useTranslation();
 
@@ -109,6 +141,12 @@ export function AddProviderAccountDialog(props: {
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
+  const [discoveredModels, setDiscoveredModels] = useState<
+    readonly AddProviderModelChoice[] | null
+  >(null);
+  const [disabledModels, setDisabledModels] = useState<ReadonlySet<string>>(new Set());
+  const [modelSearch, setModelSearch] = useState("");
+  const [finishing, setFinishing] = useState(false);
 
   // Start from a blank form every time the dialog opens.
   const [wasOpen, setWasOpen] = useState(props.open);
@@ -122,6 +160,9 @@ export function AddProviderAccountDialog(props: {
       setConfig({});
       setSubmitAttempted(false);
       setSaveError(false);
+      setDiscoveredModels(null);
+      setDisabledModels(new Set());
+      setModelSearch("");
     }
   }
 
@@ -148,7 +189,7 @@ export function AddProviderAccountDialog(props: {
     setSaving(true);
     setSaveError(false);
     try {
-      await props.onAdd({
+      const result = await props.onAdd({
         provider,
         instanceId: instanceId.trim(),
         displayName: label.trim(),
@@ -156,6 +197,10 @@ export function AddProviderAccountDialog(props: {
         config: resolved.config,
         environment: resolved.environment,
       });
+      if (Array.isArray(result) && props.onFinish) {
+        setDiscoveredModels(result);
+        return;
+      }
       props.onOpenChange(false);
     } catch {
       setSaveError(true);
@@ -164,14 +209,31 @@ export function AddProviderAccountDialog(props: {
     }
   };
 
+  const finishModelSelection = async () => {
+    if (!props.onFinish || finishing) return;
+    setFinishing(true);
+    try {
+      await props.onFinish(disabledModels);
+      props.onOpenChange(false);
+    } finally {
+      setFinishing(false);
+    }
+  };
+
+  const toggleModel = (id: string) => {
+    setDisabledModels((current) => toggleAddProviderModelSelection(current, id));
+  };
+
+  const filteredModels = filterAddProviderModels(discoveredModels ?? [], modelSearch);
+
   return (
     <Dialog
       open={props.open}
       onOpenChange={(open) => {
-        if (!saving) props.onOpenChange(open);
+        if (!saving && !finishing) props.onOpenChange(open);
       }}
     >
-      <DialogPopup className="max-w-md">
+      <DialogPopup className="max-h-[90dvh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{props.title ?? t("settings:addAccount")}</DialogTitle>
           <DialogDescription>
@@ -291,20 +353,92 @@ export function AddProviderAccountDialog(props: {
                 {t("settings:modelCatalogFailed")}
               </p>
             ) : null}
+            {discoveredModels !== null ? (
+              <section
+                className="space-y-3 rounded-lg border border-border p-3"
+                aria-label={t("settings:discoveredModels")}
+              >
+                <div>
+                  <h3 className="text-ui-sm font-medium">{t("settings:discoveredModels")}</h3>
+                  <p className="text-ui-xs text-muted-foreground">
+                    {t("settings:selectModelsToEnable")}
+                  </p>
+                </div>
+                <SearchInput
+                  type="search"
+                  nativeInput
+                  aria-label={t("chat:searchModels")}
+                  placeholder={t("chat:searchModels2")}
+                  value={modelSearch}
+                  onChange={(event) => setModelSearch(event.target.value)}
+                  spellCheck={false}
+                />
+                <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                  {(["text", "image", "video", "audio"] as const).map((kind) => {
+                    const models = filteredModels.filter((model) => model.kind === kind);
+                    if (!models.length) return null;
+                    const title = t(
+                      kind === "text"
+                        ? "settings:modelsChat"
+                        : kind === "image"
+                          ? "settings:modelsImageGeneration"
+                          : kind === "video"
+                            ? "settings:modelsVideoGeneration"
+                            : "settings:modelsAudioGeneration",
+                    );
+                    return (
+                      <fieldset key={kind} className="space-y-1.5">
+                        <legend className="text-ui-xs font-medium text-muted-foreground">
+                          {title}
+                        </legend>
+                        {models.map((model) => (
+                          <label
+                            key={`${kind}:${model.id}`}
+                            className="flex min-w-0 items-center gap-2 text-ui-sm"
+                          >
+                            <input
+                              type="checkbox"
+                              className="size-4 shrink-0 accent-[var(--iishko-accent)]"
+                              checked={!disabledModels.has(model.id)}
+                              onChange={() => toggleModel(model.id)}
+                              aria-label={`${title}: ${model.name}`}
+                            />
+                            <span className="min-w-0 flex-1 break-words">{model.name}</span>
+                          </label>
+                        ))}
+                      </fieldset>
+                    );
+                  })}
+                  {filteredModels.length === 0 ? (
+                    <p role="status" className="text-ui-sm text-muted-foreground">
+                      {discoveredModels.length === 0
+                        ? t("settings:noDiscoveredModels")
+                        : t("common:noResults")}
+                    </p>
+                  ) : null}
+                </div>
+              </section>
+            ) : null}
           </form>
         </DialogPanel>
         <DialogFooter>
           <Button
             type="button"
             variant="outline"
-            disabled={saving}
+            disabled={saving || finishing}
             onClick={() => props.onOpenChange(false)}
           >
             {t("common:form_cancel")}
           </Button>
-          <Button type="submit" form={formId} disabled={saving}>
-            {t(saving ? "settings:checkingSetup" : "settings:addAccount")}
-          </Button>
+          {discoveredModels !== null && props.onFinish ? (
+            <Button type="button" disabled={finishing} onClick={() => void finishModelSelection()}>
+              {t(finishing ? "settings:checkingSetup" : "settings:finishAdding")}
+            </Button>
+          ) : (
+            <Button type="submit" form={formId} disabled={saving}>
+              {t(saving ? "settings:checkingSetup" : "settings:addAccount")}
+            </Button>
+          )}
         </DialogFooter>
       </DialogPopup>
     </Dialog>

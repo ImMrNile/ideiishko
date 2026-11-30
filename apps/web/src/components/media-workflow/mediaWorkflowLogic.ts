@@ -6,6 +6,23 @@ import type {
 
 export const MEDIA_FILE_MAX_BYTES = 32 * 1024 * 1024;
 
+export function describeMediaError(message: string, fallback: string): string {
+  if (/^media:/u.test(message)) return message;
+  if (/401|403|unauthor|invalid.{0,20}(?:key|token)|permission|authentication/iu.test(message)) {
+    return "media:generationAuthError";
+  }
+  if (/429|rate.?limit|quota/iu.test(message)) return "media:generationRateLimited";
+  if (
+    /timeout|timed out|dns|enotfound|eai_again|network|econnrefused|fetch failed/iu.test(message)
+  ) {
+    return "media:generationConnectionError";
+  }
+  if (/500|502|503|504|5000|upstream|unavailable/iu.test(message)) {
+    return "media:generationUnavailable";
+  }
+  return message.trim() || fallback;
+}
+
 export interface MediaWorkflowAsset {
   readonly id: string;
   readonly kind: MediaGenerationKind;
